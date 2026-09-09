@@ -315,6 +315,14 @@ services:
     pull_policy: missing
     container_name: corewaf-caddy
     restart: unless-stopped
+    # Resume the last operator-pushed config from Caddy's autosave (persisted on
+    # the caddy_config volume at /config/caddy/autosave.json) instead of the
+    # baked alert-only default — so a restart serves the operator's policy with
+    # no fresh push required. `--resume` overrides `--config` only when an
+    # autosave exists; first boot (no autosave) falls back to the baked Caddyfile
+    # (not an error). The push channel survives because the pushed config is
+    # self-contained (keeps admin :2019).
+    command: ["caddy", "run", "--resume", "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile"]
     cap_add:
       - NET_ADMIN
       - SYS_RESOURCE
