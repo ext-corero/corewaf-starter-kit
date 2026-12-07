@@ -103,7 +103,7 @@ services:
   # deterministic UUIDv5 instance name) for the tunnel container to
   # read on the next boot.
   init:
-    image: ghcr.io/ext-corero/waf/network-loader:0.1.0
+    image: ghcr.io/ext-corero/waf/network-loader:0.1.17
     container_name: corewaf-init
     command: ["init", "--output", "/var/lib/tunnel/discovery.json"]
     # init is the ONLY container in the kit that runs privileged
@@ -180,7 +180,7 @@ services:
     logging: *x-default-logging
 
   tunnel:
-    image: ghcr.io/ext-corero/waf/network-loader:0.1.0
+    image: ghcr.io/ext-corero/waf/network-loader:0.1.17
     container_name: corewaf-tunnel
     command: ["tunnel"]
     restart: unless-stopped
@@ -238,7 +238,7 @@ services:
   # /usr/local/bin/orchestrator inside both. We override the
   # entrypoint to bypass network-loader's CLI dispatch.
   orchestrator:
-    image: ghcr.io/ext-corero/waf/network-loader:0.1.0
+    image: ghcr.io/ext-corero/waf/network-loader:0.1.17
     container_name: corewaf-orchestrator
     entrypoint: ["/usr/local/bin/orchestrator"]
     # MOUNT_DIR convention (see top-of-file comment): we bind-mount
@@ -249,16 +249,15 @@ services:
     # asks the host docker daemon to bind-mount a rendered config,
     # the path translates trivially because there's nothing to
     # translate.
-    # `run` (the heavy deploy verb), not `compose up`. Post-orchestrator
-    # commit 6a0d7fc the `compose` verbs became operational primitives
-    # — they no longer apply networks/volumes (that's `run`'s job).
-    # The bridge stack needs the volumes declared in service.json
-    # (caddy_data, caddy_config, caddy_logs, alloy_data, valkey_data)
-    # created before docker-compose-up, so we invoke `run` which does:
-    #   load manifest → build env → apply resources → render templates
-    #   → docker compose up.
-    # No `artifact` block in the bridge-stack manifest, so the OCI-pull
-    # step is a no-op.
+    # `compose up`, the orchestrator's full LOCAL pipeline (development
+    # control, unattested): load manifest → build env → secrets → apply
+    # networks/volumes (caddy_data, caddy_config, caddy_logs, alloy_data,
+    # valkey_data, ...) → render templates → docker compose pull + up.
+    # Since orchestrator 0.1.10 `run` deploys only from an OCI artifact
+    # (--artifact-ref, attested) and has no --manifest; `compose up` is
+    # its local twin and does the same steps from the files in the kit.
+    # Moving the bridge stack to an attested `run` means publishing it as
+    # a bundle — a later step.
     environment:
       # The orchestrator's `local-file` secrets provider reads the
       # caddy-instance-uuid from <LOCALFILE_SECRETS_DIR>/caddy-instance-uuid
@@ -274,8 +273,8 @@ services:
       # change only — this var simply goes unused then.
       LOCALFILE_SECRETS_DIR: /var/lib/tunnel
     command:
-      - run
-      - --service-dir=${MOUNT_DIR:-${PWD}}/manifests/bridge-stack
+      - compose
+      - up
       - --manifest=${MOUNT_DIR:-${PWD}}/manifests/bridge-stack/service.json
       - --bootstrap=/var/lib/tunnel/bootstrap
     volumes:
@@ -311,10 +310,18 @@ services:
   # have been created by the bridge-stack `run`, and valkey is up.
   # ------------------------------------------------------------------
   caddy-waf:
-    image: ghcr.io/ext-corero/waf/caddy-waf:latest
+    image: ghcr.io/ext-corero/waf/caddy-waf:0.0.7
     pull_policy: missing
     container_name: corewaf-caddy
     restart: unless-stopped
+    # Resume the last operator-pushed config from Caddy's autosave (persisted on
+    # the caddy_config volume at /config/caddy/autosave.json) instead of the
+    # baked alert-only default — so a restart serves the operator's policy with
+    # no fresh push required. `--resume` overrides `--config` only when an
+    # autosave exists; first boot (no autosave) falls back to the baked Caddyfile
+    # (not an error). The push channel survives because the pushed config is
+    # self-contained (keeps admin :2019).
+    command: ["caddy", "run", "--resume", "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile"]
     cap_add:
       - NET_ADMIN
       - SYS_RESOURCE
