@@ -77,6 +77,12 @@ volumes:
   # project-prefix from breaking the cross-compose alias.
   caddy_data:    { name: caddy_data }
   caddy_config:  { name: caddy_config }
+  # caddy-waf's OWN config/autosave dir. caddy_config is caddy-internal's
+  # (bridge-stack); sharing it meant both Caddys wrote /config/caddy/
+  # autosave.json and whichever loaded last won (a WAF --resume came back
+  # with caddy-internal's config and crash-looped). caddy_config is kept as
+  # is — existing data is not touched.
+  caddy_waf_config: { name: caddy_waf_config }
   caddy_logs:    { name: caddy_logs }
   # bridge_services — operator-managed file store (single flat dir). The
   # caddy-bridge (bridge-stack) WRITES it via list/upload/delete-file; caddy-waf
@@ -328,14 +334,17 @@ services:
     volumes:
       # Shared with the bridge-stack — ``caddy-internal`` writes its
       # certs into caddy_data, but the WAF's own runtime state
-      # (autosave, persisted config) lives in caddy_config. caddy_logs
+      # (autosave, persisted config) lives in caddy_waf_config — its own,
+      # not caddy-internal's caddy_config. Restart continuity does not use
+      # autosave: caddy-bridge re-applies the last-good fragment set from
+      # bridge_services at boot (no --resume). caddy_logs
       # is what /actions/get-logs / alloy tail through this kit.
       # NOTE: no /etc/caddy/Caddyfile bind-mount — the image ships a
       # default at /etc/caddy/Caddyfile (config-init/Caddyfile via
       # the Dockerfile symlink). The bridge replaces the active
       # config via `POST /load` once the operator provisions it.
       - caddy_data:/data
-      - caddy_config:/config
+      - caddy_waf_config:/config
       - caddy_logs:/var/log/caddy
       # Operator-deposited files (via the bridge's file-manager actions),
       # READ-ONLY: the WAF consumes them (CRS/data files, certs, branding); the
