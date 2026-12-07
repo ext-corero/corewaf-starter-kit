@@ -128,7 +128,7 @@ services:
       prometheus.io/path: /metrics
       loki.io/scrape: "true"
     healthcheck:
-      test: ["CMD", "wget", "--spider", "-q", "http://127.0.0.1:2019"]
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2019/config/"]  # GET a real admin path (the admin root answers 404)
       interval: 15s
       timeout: 3s
       retries: 5
@@ -335,7 +335,7 @@ services:
       prometheus.io/path: /metrics
       loki.io/scrape: "true"
     healthcheck:
-      test: ["CMD", "wget", "--spider", "-q", "http://127.0.0.1:8090/health"]
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:8090/health"]  # the bridge image ships curl, not wget
       interval: 15s
       timeout: 3s
       retries: 5
