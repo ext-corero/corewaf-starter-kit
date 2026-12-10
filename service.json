@@ -6,7 +6,7 @@
     "sources": {
       "ghcr.io/ext-corero/waf/network-loader": "latest",
       "ghcr.io/ext-corero/waf/orchestrator": "latest",
-      "ghcr.io/ext-corero/waf/caddy-bridge": "0.0.13",
+      "ghcr.io/ext-corero/waf/caddy-bridge": "0.0.16",
       "ghcr.io/ext-corero/waf/caddy-waf": "latest",
       "valkey/valkey": "8",
       "grafana/alloy": "v1.7.5"

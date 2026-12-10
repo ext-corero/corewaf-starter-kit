@@ -109,7 +109,7 @@ services:
   # deterministic UUIDv5 instance name) for the tunnel container to
   # read on the next boot.
   init:
-    image: ghcr.io/ext-corero/waf/network-loader:0.1.17
+    image: ghcr.io/ext-corero/waf/network-loader:0.1.19
     container_name: corewaf-init
     command: ["init", "--output", "/var/lib/tunnel/discovery.json"]
     # init is the ONLY container in the kit that runs privileged
@@ -194,7 +194,7 @@ services:
     logging: *x-default-logging
 
   tunnel:
-    image: ghcr.io/ext-corero/waf/network-loader:0.1.17
+    image: ghcr.io/ext-corero/waf/network-loader:0.1.19
     container_name: corewaf-tunnel
     command: ["tunnel"]
     restart: unless-stopped
@@ -252,7 +252,7 @@ services:
   # /usr/local/bin/orchestrator inside both. We override the
   # entrypoint to bypass network-loader's CLI dispatch.
   orchestrator:
-    image: ghcr.io/ext-corero/waf/network-loader:0.1.17
+    image: ghcr.io/ext-corero/waf/network-loader:0.1.19
     container_name: corewaf-orchestrator
     entrypoint: ["/usr/local/bin/orchestrator"]
     # MOUNT_DIR convention (see top-of-file comment): we bind-mount
