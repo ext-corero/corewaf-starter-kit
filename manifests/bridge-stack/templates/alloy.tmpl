@@ -30,6 +30,13 @@
 // Every line and series carries tenant=<xorg_scope_id> (what the GUI
 // selects on) and hw_id=<this kit> (tells kits of one tenant apart).
 //
+// Destinations (telemetry-path doc F2): each sink's url is the STANDARD
+// address (loki_url / mimir_url / otel_url) — the gateway intercepts it and
+// forwards to this kit's tenant's provisioned sink. The kit names that sink
+// (loki_sink / …) in X-Corewaf-Sink: informational on the gateway path (the
+// gateway routes by its own data and counts a mismatch); it is the hook for
+// sending to a customer-chosen destination directly (F0).
+//
 // An empty loki_url / mimir_url renders an empty endpoint — alloy logs
 // the missing config and the component stays idle rather than crashing.
 
@@ -216,6 +223,9 @@ loki.source.docker "kit" {
 loki.write "default" {
 	endpoint {
 		url = "{{ if .Env.loki_url }}{{ .Env.loki_url }}/loki/api/v1/push{{ end }}"
+{{- if index .Env "loki_sink" }}
+		headers = { "X-Corewaf-Sink" = "{{ index .Env "loki_sink" }}" }
+{{- end }}
 	}
 	external_labels = {
 {{- if index .Env "xorg_scope_id" }}
@@ -230,6 +240,9 @@ loki.write "default" {
 prometheus.remote_write "default" {
 	endpoint {
 		url = "{{ if .Env.mimir_url }}{{ .Env.mimir_url }}/api/v1/push{{ end }}"
+{{- if index .Env "mimir_sink" }}
+		headers = { "X-Corewaf-Sink" = "{{ index .Env "mimir_sink" }}" }
+{{- end }}
 	}
 	external_labels = {
 {{- if index .Env "xorg_scope_id" }}
@@ -245,6 +258,9 @@ prometheus.remote_write "default" {
 otelcol.exporter.otlphttp "default" {
 	client {
 		endpoint = "{{ .Env.otel_url }}"
+{{- if index .Env "otel_sink" }}
+		headers  = { "X-Corewaf-Sink" = "{{ index .Env "otel_sink" }}" }
+{{- end }}
 	}
 }
 {{ end }}
