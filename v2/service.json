@@ -15,7 +15,7 @@
       "service.json",
       "compose.yml",
       "config.ini.example",
-      "bootstrap.sh",
+      
       "scripts/install.sh",
       "kit-version.json",
       "network.json"

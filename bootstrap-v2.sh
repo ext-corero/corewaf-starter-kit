@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
-# CoreWAF Starter Kit — curl-pipe bootstrap.
+# CoreWAF Starter Kit — curl-pipe bootstrap for kit v2 (LEGACY).
+#
+# Kit v2 is kept until every installed kit has moved to v3; new installs use
+# bootstrap.sh (kit v3). This installs v2 from the v2/ directory.
 #
 # Verifies prereqs, fetches (or refreshes) the kit, hands off to
 # scripts/install.sh.
@@ -61,4 +64,5 @@ cd "${TARGET_DIR}"
 INSTALL_ARGS=()
 [ "${NO_UP:-0}" = "1" ] && INSTALL_ARGS+=("--no-up")
 
+cd v2
 exec ./scripts/install.sh "${INSTALL_ARGS[@]}"

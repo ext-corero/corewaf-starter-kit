@@ -1,12 +1,16 @@
 # Customer-supplied configuration (never committed)
 config.ini
 
-# Rendered runtime artifacts (output of the templates stage).
-# Bundled files (operator-ca.crt, README.md) are explicitly tracked.
-runtime/*
-!runtime/operator-ca.crt
-!runtime/README.md
+# Rendered runtime artifacts (output of the templates stage), per kit
+# directory. Bundled files (operator-ca.crt, README.md) are explicitly tracked.
+/v2/runtime/*
+!/v2/runtime/operator-ca.crt
+!/v2/runtime/README.md
+/v3/runtime/*
+!/v3/runtime/operator-ca.crt
+!/v3/runtime/README.md
 .runtime/
+docker-compose.override.yml
 
 # Local Docker / orchestrator state
 .discover/
