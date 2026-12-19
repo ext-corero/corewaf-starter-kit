@@ -180,10 +180,13 @@ services:
   # closing the netns "chasm" where recreating the tunnel left the
   # bridge stranded on a dead namespace. The kit-admin NIC the
   # netns-sharers inherit lives here too (moved off the tunnel).
+  # Runs from the network-loader image (Alpine, has tail): the kit's one
+  # public image, so a fresh kit pulls nothing else before its tunnel is up.
   netns:
-    image: alpine:3.20
+    image: ghcr.io/ext-corero/waf/network-loader:0.1.24
     pull_policy: missing
     container_name: corewaf-netns
+    entrypoint: ["tail"]
     # Operator names resolve through network-loader's forwarder (127.0.2.1)
     # over wg100: docker keeps 127.0.0.11 for kit-internal aliases and forwards
     # external queries here. Every netns-sharer (tunnel, bridge-stack) inherits
@@ -192,7 +195,7 @@ services:
     # the host resolver, so redeem never depends on the tunnel.
     dns:
       - 127.0.2.1
-    command: ["tail", "-f", "/dev/null"]
+    command: ["-f", "/dev/null"]
     networks:
       - kit-admin
     restart: unless-stopped
