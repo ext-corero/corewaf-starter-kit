@@ -46,7 +46,8 @@ host, then starts the kit:
 1. **TPM.** The kit's identity is TPM-bound, and the kit always uses
    `/dev/tpmrm0`: real hardware, or a VM's vTPM (for example AWS NitroTPM). On
    a host without one, the installer runs a **software TPM on the host** (swtpm
-   through the kernel's vTPM proxy, a systemd unit ordered before Docker), so
+   through the kernel's vTPM proxy, a service ordered before Docker: systemd,
+   OpenRC (Alpine) or SysV init), so
    the kit still finds `/dev/tpmrm0`. `COREWAF_KIT_SOFT_TPM=deny` refuses that.
 2. **Kit-local state** goes to `/etc/corewaf-kit/` (mode 0700), never into the
    checkout: `config.ini` (the token), `tunnel.env` (the PKCS#11 PIN, kept once
@@ -67,7 +68,9 @@ TOKEN=v1.eyJ... bash <(curl -fsSL https://raw.githubusercontent.com/ext-corero/c
 
 ## Requirements on your host
 
-- Docker with the Compose plugin (v2), and `git`.
+- Linux with systemd, OpenRC (e.g. Alpine) or SysV init.
+- Docker with the Compose plugin (v2), `git`, `curl` and `bash` (Alpine:
+  `apk add bash curl git docker docker-cli-compose`).
 - Root, or `sudo` (TPM and `/etc/corewaf-kit` setup).
 - Reach to your CoreWAF gateway (WireGuard). Kit v3 pulls its bundle and
   images through the gateway.

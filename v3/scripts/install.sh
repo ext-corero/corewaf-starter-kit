@@ -4,8 +4,9 @@
 # Prepares the host and starts the kit:
 #   1. a TPM at /dev/tpmrm0 — the kit's identity is TPM-bound. Hardware, a VM's
 #      vTPM (e.g. AWS NitroTPM) or, where neither exists and it is allowed, a
-#      software TPM run by the HOST (swtpm + the kernel's vTPM proxy, a systemd
-#      unit ordered before Docker), so the kit always sees a "hardware" TPM;
+#      software TPM run by the HOST (swtpm + the kernel's vTPM proxy, a service
+#      ordered before Docker: systemd, OpenRC or SysV init), so the kit always
+#      sees a "hardware" TPM;
 #   2. kit-local state in /etc/corewaf-kit (never in the repo checkout):
 #      config.ini (the enrollment token), tunnel.env (PKCS#11 PIN + store),
 #      operator-ca.crt (optional), compose.env (what docker compose reads,
@@ -41,8 +42,8 @@ SOFT_TPM="${COREWAF_KIT_SOFT_TPM:-allow}"
 # compose file runs: the installer's helper containers use it, so a fresh kit
 # pulls no other image. swtpm is its Alpine package, installed by that image's
 # apk into an empty root (swtpm + its libraries only) and extracted as a
-# self-contained tree the host's systemd runs chrooted (RootDirectory) — no
-# distro packages needed.
+# self-contained tree the host runs chrooted (systemd: RootDirectory; OpenRC /
+# SysV: /opt/corewaf-swtpm.sh) — no distro packages needed.
 #
 # Which registry: the face this kit was installed from. A clone from GitHub
 # pulls it from GHCR; a clone from gitlab.com from that project's own registry
@@ -80,11 +81,20 @@ docker compose version >/dev/null 2>&1 || fail "the docker compose plugin (v2) i
 [ -z "${SUDO}" ] || command -v sudo >/dev/null 2>&1 || fail "run as root, or install sudo"
 
 # ── 1. TPM ────────────────────────────────────────────────────────────
+# The host's init system: systemd, OpenRC (Alpine) or SysV (/etc/init.d with
+# update-rc.d or chkconfig). The kit installs on any of them.
+init_system() {
+    if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then echo systemd
+    elif command -v openrc-run >/dev/null 2>&1 || [ -x /sbin/openrc-run ]; then echo openrc
+    elif [ -d /etc/init.d ] && { command -v update-rc.d >/dev/null 2>&1 || command -v chkconfig >/dev/null 2>&1; }; then echo sysv
+    else echo unknown; fi
+}
+
 install_soft_tpm() {
-    command -v systemctl >/dev/null 2>&1 || fail "no TPM and no systemd: a software TPM needs systemd (or give this host a TPM)"
-    note "Installing the host software TPM (swtpm, vTPM proxy) ..."
+    local init; init="$(init_system)"
+    [ "$init" != unknown ] || fail "no TPM, and no supported init system (systemd, OpenRC or SysV) to run a software TPM: give this host a TPM"
+    note "Installing the host software TPM (swtpm, vTPM proxy; ${init}) ..."
     as_root modprobe tpm_vtpm_proxy || fail "kernel module tpm_vtpm_proxy is not available"
-    echo tpm_vtpm_proxy | as_root tee /etc/modules-load.d/corewaf-swtpm.conf >/dev/null
     if [ ! -x /opt/swtpm/usr/bin/swtpm ]; then
         local c="corewaf-swtpm-build-$$"
         # swtpm and its libraries only, into an empty root (/out) — not the
@@ -96,6 +106,18 @@ install_soft_tpm() {
         as_root docker rm "$c" >/dev/null
     fi
     as_root mkdir -p /var/lib/swtpm
+    case "$init" in
+        systemd) install_soft_tpm_systemd ;;
+        openrc)  install_soft_tpm_launcher; install_soft_tpm_openrc ;;
+        sysv)    install_soft_tpm_launcher; install_soft_tpm_sysv ;;
+    esac
+    local i=0
+    until [ -c "${TPM_DEVICE}" ]; do i=$((i+1)); [ $i -ge 150 ] && fail "the software TPM started but ${TPM_DEVICE} did not appear"; sleep 0.2; done
+}
+
+# systemd: chrooted by the unit itself (RootDirectory + BindPaths).
+install_soft_tpm_systemd() {
+    echo tpm_vtpm_proxy | as_root tee /etc/modules-load.d/corewaf-swtpm.conf >/dev/null
     as_root tee /etc/systemd/system/corewaf-swtpm.service >/dev/null <<'EOF'
 # CoreWAF software TPM — written by the starter kit v3 installer for a host
 # without a TPM. Before Docker, so the kit's tunnel always finds /dev/tpmrm0
@@ -120,7 +142,87 @@ WantedBy=multi-user.target
 EOF
     as_root systemctl daemon-reload
     as_root systemctl enable --now corewaf-swtpm.service
-    [ -c "${TPM_DEVICE}" ] || fail "the software TPM started but ${TPM_DEVICE} did not appear"
+}
+
+# OpenRC and SysV: one launcher does what the systemd unit does (module,
+# /dev and the state dir bound into the tree, swtpm chrooted, foreground).
+install_soft_tpm_launcher() {
+    as_root tee /opt/corewaf-swtpm.sh >/dev/null <<'EOF'
+#!/bin/sh
+# CoreWAF software TPM launcher — written by the starter kit v3 installer for a
+# host without a TPM (OpenRC / SysV; systemd runs the same chroot itself).
+# Runs swtpm in the foreground, chrooted in /opt/swtpm, through the kernel's
+# vTPM proxy: /dev/tpm0 + /dev/tpmrm0 appear while it runs.
+set -e
+R=/opt/swtpm
+modprobe tpm_vtpm_proxy 2>/dev/null || true
+mkdir -p /var/lib/swtpm "$R/dev" "$R/state"
+bound() { awk -v m="$1" '$2 == m { f = 1 } END { exit !f }' /proc/mounts; }
+bound "$R/dev"   || mount --bind /dev "$R/dev"
+bound "$R/state" || mount --bind /var/lib/swtpm "$R/state"
+exec chroot "$R" /usr/bin/swtpm chardev --vtpm-proxy --tpm2 --tpmstate dir=/state --flags not-need-init,startup-clear
+EOF
+    as_root chmod 0755 /opt/corewaf-swtpm.sh
+}
+
+install_soft_tpm_openrc() {
+    as_root tee /etc/init.d/corewaf-swtpm >/dev/null <<'EOF'
+#!/sbin/openrc-run
+# CoreWAF software TPM — written by the starter kit v3 installer for a host
+# without a TPM. Before Docker, so the kit's tunnel always finds /dev/tpmrm0.
+description="CoreWAF software TPM (swtpm, vtpm-proxy)"
+command=/opt/corewaf-swtpm.sh
+supervisor=supervise-daemon
+respawn_delay=2
+depend() {
+    need localmount
+    before docker
+}
+start_post() {
+    i=0
+    until [ -c /dev/tpm0 ] && [ -c /dev/tpmrm0 ]; do
+        i=$((i+1)); [ $i -ge 150 ] && { eerror "no /dev/tpmrm0"; return 1; }; sleep 0.2
+    done
+}
+EOF
+    as_root chmod 0755 /etc/init.d/corewaf-swtpm
+    as_root rc-update add corewaf-swtpm default >/dev/null
+    as_root rc-service corewaf-swtpm start >/dev/null
+}
+
+install_soft_tpm_sysv() {
+    as_root tee /etc/init.d/corewaf-swtpm >/dev/null <<'EOF'
+#!/bin/sh
+### BEGIN INIT INFO
+# Provides:          corewaf-swtpm
+# Required-Start:    $local_fs
+# Required-Stop:     $local_fs
+# X-Start-Before:    docker
+# Default-Start:     2 3 4 5
+# Default-Stop:      0 1 6
+# Short-Description: CoreWAF software TPM (swtpm, vtpm-proxy)
+### END INIT INFO
+# Written by the starter kit v3 installer for a host without a TPM. Before
+# Docker, so the kit's tunnel always finds /dev/tpmrm0.
+PIDFILE=/run/corewaf-swtpm.pid
+running() { [ -s "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null; }
+case "$1" in
+    start)
+        running && exit 0
+        nohup /opt/corewaf-swtpm.sh >/var/log/corewaf-swtpm.log 2>&1 &
+        echo $! > "$PIDFILE"
+        i=0; until [ -c /dev/tpm0 ] && [ -c /dev/tpmrm0 ]; do i=$((i+1)); [ $i -ge 150 ] && exit 1; sleep 0.2; done ;;
+    stop)
+        running && kill "$(cat "$PIDFILE")"; rm -f "$PIDFILE" ;;
+    restart) "$0" stop; sleep 1; "$0" start ;;
+    status) running && { echo "corewaf-swtpm running"; exit 0; } || { echo "corewaf-swtpm stopped"; exit 3; } ;;
+    *) echo "usage: $0 {start|stop|restart|status}"; exit 2 ;;
+esac
+EOF
+    as_root chmod 0755 /etc/init.d/corewaf-swtpm
+    if command -v update-rc.d >/dev/null 2>&1; then as_root update-rc.d corewaf-swtpm defaults >/dev/null
+    else as_root chkconfig --add corewaf-swtpm; fi
+    as_root /etc/init.d/corewaf-swtpm start
 }
 
 step "TPM"
@@ -129,7 +231,7 @@ if [ -c "${TPM_DEVICE}" ]; then
 else
     case "${SOFT_TPM}" in
         deny)  fail "no TPM at ${TPM_DEVICE}, and COREWAF_KIT_SOFT_TPM=deny" ;;
-        allow) install_soft_tpm; note "Software TPM running (corewaf-swtpm.service): ${TPM_DEVICE}." ;;
+        allow) install_soft_tpm; note "Software TPM running (corewaf-swtpm, $(init_system)): ${TPM_DEVICE}." ;;
         *)     fail "COREWAF_KIT_SOFT_TPM must be allow or deny (is '${SOFT_TPM}')" ;;
     esac
 fi
