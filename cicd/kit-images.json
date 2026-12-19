@@ -1,0 +1,11 @@
+{
+  "_comment": "Kit v3 images: the bundle variable that names each, its slot in an ApprovedKitVersion, and where each CI face reads it to pin its digest (pin-kit-bundle.sh). github = GHCR path under ghcr.io/ext-corero; gitlab = path under that face's REGISTRY; upstream = the same public source on every face.",
+  "images": {
+    "waf-caddy-bridge":   { "variable": "CADDY_BRIDGE_IMAGE",   "slot": "bridgeRuntime", "github": "waf/caddy-bridge",                 "gitlab": "corewaf/waf-caddy-bridge" },
+    "caddy-waf":          { "variable": "CADDY_WAF_IMAGE",      "slot": "caddyWaf",      "github": "waf/caddy-waf",                    "gitlab": "corewaf/caddy-waf" },
+    "caddy-docker-proxy": { "variable": "CADDY_INTERNAL_IMAGE", "slot": "caddyInternal", "github": "services/core/caddy-docker-proxy", "gitlab": "corewaf/caddy-docker-proxy" },
+    "alloy":              { "variable": "ALLOY_IMAGE",          "slot": "alloy",         "upstream": "docker.io/grafana/alloy" },
+    "valkey":             { "variable": "VALKEY_IMAGE",         "slot": "valkey",        "upstream": "docker.io/valkey/valkey" }
+  },
+  "network_loader": { "slot": "networkLoader", "github": "waf/network-loader", "gitlab": "corewaf/network-loader" }
+}

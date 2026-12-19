@@ -17,11 +17,15 @@ on:
       - "v3/manifests/bridge-stack/**"
       - ".github/workflows/kit-bundle.yml"
       - "cicd/scripts/*.sh"
+      - "cicd/kit-images.json"
+      - "v3/compose.yml"
   pull_request:
     paths:
       - "v3/manifests/bridge-stack/**"
       - ".github/workflows/kit-bundle.yml"
       - "cicd/scripts/*.sh"
+      - "cicd/kit-images.json"
+      - "v3/compose.yml"
   workflow_dispatch: {}
 
 env:
@@ -76,6 +80,22 @@ jobs:
 
       - name: Orchestrator image
         run: echo "ORCHESTRATOR_IMAGE=${{ vars.ECR_REGISTRY }}/${LOADER}" >> "$GITHUB_ENV"
+
+      # This face's digests: every image resolved to its linux/amd64 digest in
+      # GHCR (upstream ones at their public source) and pinned into a copy of
+      # the bundle, which is what gets packaged. The draft ApprovedKitVersion
+      # spec for this face is kept as an artifact; a site's record is made from
+      # the site's registry after publish.
+      - name: Pin this face's digests
+        run: |
+          bash cicd/scripts/pin-kit-bundle.sh "${BUNDLE_DIR}" builds/bundle builds/kit-record.json
+          echo "BUNDLE_DIR=builds/bundle" >> "$GITHUB_ENV"
+
+      - name: Keep the draft record
+        uses: actions/upload-artifact@v4
+        with:
+          name: kit-record
+          path: builds/kit-record.json
 
       - name: Validate the bundle
         run: |

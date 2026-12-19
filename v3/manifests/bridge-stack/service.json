@@ -15,11 +15,11 @@
       "templates/alloy.tmpl"
     ],
     "variables": {
-      "CADDY_BRIDGE_IMAGE": "${kit_registry}/waf-caddy-bridge:0.0.22@sha256:28eea200b926b12df68a85f99fdb1844aaa0cf3bbb5253a883d518cedb9dd831",
-      "CADDY_WAF_IMAGE": "${kit_registry}/caddy-waf:0.0.11@sha256:513726986ad17f5665d68b75ed4d7a9455a5c15d874b8499bc204aa8b32936aa",
-      "CADDY_INTERNAL_IMAGE": "${kit_registry}/caddy-docker-proxy:1.0.11@sha256:dee316b5b5a71fba8e4c37c0d77666b91993ee22dd97c302136a4caefe1049c5",
-      "ALLOY_IMAGE": "${kit_registry}/alloy:v1.23.0@sha256:482fa9d30ae826d1ad5379d9ce4977776f3189b3b1f8375586baa0aa540255c4",
-      "VALKEY_IMAGE": "${kit_registry}/valkey:8.1.13@sha256:714a930c76d0122f7233ef9a8a86341156e08db5cbeecb3ba8ca745d4e41d7cf",
+      "CADDY_BRIDGE_IMAGE": "${kit_registry}/waf-caddy-bridge:0.0.22",
+      "CADDY_WAF_IMAGE": "${kit_registry}/caddy-waf:0.0.11",
+      "CADDY_INTERNAL_IMAGE": "${kit_registry}/caddy-docker-proxy:1.0.11",
+      "ALLOY_IMAGE": "${kit_registry}/alloy:v1.23.0",
+      "VALKEY_IMAGE": "${kit_registry}/valkey:8.1.13",
       "NETNS_CONTAINER_NAME": "corewaf-netns",
       "ADMIN_NETWORK_NAME": "kit-admin"
     },

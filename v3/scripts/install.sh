@@ -43,8 +43,22 @@ SOFT_TPM="${COREWAF_KIT_SOFT_TPM:-allow}"
 # apk into an empty root (swtpm + its libraries only) and extracted as a
 # self-contained tree the host's systemd runs chrooted (RootDirectory) — no
 # distro packages needed.
-KIT_IMAGE="$(grep -m1 -oE 'ghcr\.io/ext-corero/waf/network-loader:[^[:space:]"]+' "${KIT_ROOT}/compose.yml")"
-[ -n "${KIT_IMAGE}" ] || { echo "ERROR: no network-loader image in ${KIT_ROOT}/compose.yml" >&2; exit 1; }
+#
+# Which registry: the face this kit was installed from. A clone from GitHub
+# pulls it from GHCR; a clone from gitlab.com from that project's own registry
+# (its CI copies network-loader there). NETWORK_LOADER_IMAGE overrides.
+NL_TAG="$(grep -m1 -oE 'waf/network-loader:[0-9][^[:space:]"}]*' "${KIT_ROOT}/compose.yml" | sed 's/.*://')"
+[ -n "${NL_TAG}" ] || { echo "ERROR: no network-loader version in ${KIT_ROOT}/compose.yml" >&2; exit 1; }
+kit_origin() { git -C "${KIT_ROOT}" remote get-url origin 2>/dev/null || true; }
+if [ -z "${NETWORK_LOADER_IMAGE:-}" ]; then
+    case "$(kit_origin)" in
+        *gitlab.com[:/]*)
+            GL_PATH="$(kit_origin | sed -E 's#^.*gitlab\.com[:/]+##; s#\.git$##' | tr 'A-Z' 'a-z')"
+            NETWORK_LOADER_IMAGE="registry.gitlab.com/${GL_PATH}/network-loader:${NL_TAG}" ;;
+        *)  NETWORK_LOADER_IMAGE="ghcr.io/ext-corero/waf/network-loader:${NL_TAG}" ;;
+    esac
+fi
+KIT_IMAGE="${NETWORK_LOADER_IMAGE}"
 DO_UP=1
 for arg in "$@"; do
     case "$arg" in
@@ -184,6 +198,7 @@ write_compose_env() {  # write_compose_env <full bundle reference>
         "# Written by the kit v3 installer; docker compose reads it as the kit's .env." \
         "COMPOSE_FILE=${COMPOSE_FILES}" \
         "MOUNT_DIR=${KIT_ROOT}" \
+        "NETWORK_LOADER_IMAGE=${NETWORK_LOADER_IMAGE}" \
         "KIT_BUNDLE=${KIT_BUNDLE}" \
         "KIT_BUNDLE_REF=$1" | write_kit compose.env 0600
 }

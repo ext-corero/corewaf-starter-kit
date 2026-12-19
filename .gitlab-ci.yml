@@ -29,6 +29,8 @@ include:
         - v3/manifests/bridge-stack/**/*
         - .gitlab-ci.yml
         - cicd/scripts/*.sh
+        - cicd/kit-images.json
+        - v3/compose.yml
 
 kit-bundle-version:
   stage: version
@@ -42,9 +44,18 @@ kit-bundle-version:
       if [ "$CI_COMMIT_BRANCH" = "$CI_DEFAULT_BRANCH" ] || [ "$CI_PIPELINE_SOURCE" = "web" ] || [ "$CI_PIPELINE_SOURCE" = "api" ]; then
         bash cicd/scripts/tag-build.sh kit-bundle "${VERSION}"
       fi
+    # This face's digests (the workspace registry's builds; upstream images at
+    # their public source), pinned into the copy of the bundle that is packaged.
+    - export SKOPEO_AUTHFILE="$(mktemp)"
+    - printf '%s' "${COREWAF_REGISTRY_PASSWORD}" | skopeo login --authfile "${SKOPEO_AUTHFILE}" -u "${COREWAF_REGISTRY_USER}" --password-stdin "${REGISTRY%%/*}" >/dev/null
+    - bash cicd/scripts/pin-kit-bundle.sh "${BUNDLE_DIR}" builds/bundle builds/kit-record.json
+    - rm -f "${SKOPEO_AUTHFILE}"
     - echo "VERSION=${VERSION}" > version.env
     - echo "corewaf/kit-bundle → ${VERSION}"
   artifacts:
+    paths:
+      - builds/bundle/
+      - builds/kit-record.json
     reports:
       dotenv: version.env
 
@@ -55,6 +66,8 @@ build-kit-bundle:
     entrypoint: [""]
   extends: .kit-bundle-rules
   needs: [kit-bundle-version]
+  variables:
+    BUNDLE_DIR: builds/bundle   # the pinned copy from kit-bundle-version
   script:
     - (cd "${BUNDLE_DIR}" && orchestrator --dry-run package push --manifest service.json --ref "${REGISTRY}/corewaf/kit-bundle:${VERSION}" --no-sign)
     - |
@@ -63,3 +76,28 @@ build-kit-bundle:
         (cd "${BUNDLE_DIR}" && orchestrator package push --manifest service.json --ref "${REGISTRY}/corewaf/kit-bundle:${VERSION}" --artifact-type none --no-sign)
         echo "Pushed ${REGISTRY}/corewaf/kit-bundle:${VERSION}"
       fi
+
+# The kit's one public image on this face: network-loader, at the version
+# v3/compose.yml runs, copied byte for byte from the workspace registry into
+# this project's own registry — where a kit installed from this face (a clone
+# of this project) pulls it. This project must be public for that.
+kit-network-loader:
+  stage: build
+  image: ${COREWAF_BUILD_IMAGE}
+  before_script:
+    - eval "$(devbox shellenv --config /code)"
+  script:
+    - TAG=$(grep -m1 -oE 'waf/network-loader:[0-9][^[:space:]"}]*' v3/compose.yml | sed 's/.*://')
+    - test -n "${TAG}"
+    - A="$(mktemp)"
+    - printf '%s' "${COREWAF_REGISTRY_PASSWORD}" | skopeo login --authfile "$A" -u "${COREWAF_REGISTRY_USER}" --password-stdin "${REGISTRY%%/*}" >/dev/null
+    - printf '%s' "${CI_JOB_TOKEN}" | skopeo login --authfile "$A" -u "${CI_REGISTRY_USER}" --password-stdin "${CI_REGISTRY}" >/dev/null
+    - skopeo copy -q --all --authfile "$A" "docker://${REGISTRY}/corewaf/network-loader:${TAG}" "docker://${CI_REGISTRY_IMAGE}/network-loader:${TAG}"
+    - rm -f "$A"
+    - echo "Copied network-loader:${TAG} to ${CI_REGISTRY_IMAGE}/network-loader:${TAG}"
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "web" || $CI_PIPELINE_SOURCE == "api"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE == "push"
+      changes:
+        - v3/compose.yml
+        - .gitlab-ci.yml
