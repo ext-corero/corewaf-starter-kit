@@ -41,6 +41,7 @@ volumes:
   # bridge-stack manifest's docker.volumes declarations.
   caddy_data:    { external: true, name: caddy_data }
   caddy_config:  { external: true, name: caddy_config }
+  caddy_waf_config: { external: true, name: caddy_waf_config }
   caddy_logs:    { external: true, name: caddy_logs }
   alloy_data:    { external: true, name: alloy_data }
   valkey_data:   { external: true, name: valkey_data }
@@ -383,4 +384,74 @@ services:
       timeout: 3s
       retries: 5
       start_period: 10s
+    logging: *x-default-logging
+
+  # caddy-waf — the WAF. In kit v3 it is part of the attested bundle (plan K3):
+  # its image comes through the gateway's registry relay like the rest, and
+  # the orchestrator's `run` starts it. With Valkey (its Caddy storage) it is
+  # one unit. restart: unless-stopped until the network-loader drives an
+  # attested run at every boot (plan K2); then it becomes "no".
+  caddy-waf:
+    image: ${CADDY_WAF_IMAGE}
+    pull_policy: missing
+    container_name: corewaf-caddy
+    restart: unless-stopped
+    cap_add:
+      - NET_ADMIN
+      - SYS_RESOURCE
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      # valkey is on kit-admin (brought up by the bridge-stack
+      # orchestrator); resolve by service name in that network.
+      REDIS_HOST: valkey
+      REDIS_PORT: "6379"
+    volumes:
+      # Shared with the bridge-stack — ``caddy-internal`` writes its
+      # certs into caddy_data, but the WAF's own runtime state
+      # (autosave, persisted config) lives in caddy_waf_config — its own,
+      # not caddy-internal's caddy_config. Restart continuity does not use
+      # autosave: caddy-bridge re-applies the last-good fragment set from
+      # bridge_services at boot (no --resume). caddy_logs
+      # is what /actions/get-logs / alloy tail through this kit.
+      # NOTE: no /etc/caddy/Caddyfile bind-mount — the image ships a
+      # default at /etc/caddy/Caddyfile (config-init/Caddyfile via
+      # the Dockerfile symlink). The bridge replaces the active
+      # config via `POST /load` once the operator provisions it.
+      - caddy_data:/data
+      - caddy_waf_config:/config
+      - caddy_logs:/var/log/caddy
+      # Operator-deposited files (via the bridge's file-manager actions),
+      # READ-ONLY: the WAF consumes them (CRS/data files, certs, branding); the
+      # bridge owns writes. Same path as the bridge mount, for least surprise.
+      - bridge_services:/var/lib/bridge-services:ro
+    networks:
+      - kit-admin
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://127.0.0.1/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    depends_on:
+      # Valkey is its Caddy storage (one unit): start after it is healthy.
+      valkey:
+        condition: service_healthy
+    labels:
+      # caddy-bridge discovers its target by these labels — and
+      # ONLY these labels (the heuristic "any container with caddy in
+      # the image" matched caddy-internal too, which is wrong; the
+      # docker_controller fix in this round filters strictly on
+      # the pair below).
+      corewaf.io/managed: "true"
+      corewaf.io/role: "caddy-waf"
+      corewaf.io/admin-port: "2019"
+      # Alloy picks these up via docker-label discovery and turns this
+      # container into a metrics + logs target. Mirrors the bridge-
+      # stack pattern.
+      prometheus.io/scrape: "true"
+      prometheus.io/port: "2019"
+      prometheus.io/path: /metrics
+      loki.io/scrape: "true"
     logging: *x-default-logging
