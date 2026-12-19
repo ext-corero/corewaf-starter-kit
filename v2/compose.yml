@@ -48,6 +48,12 @@ x-logging: &x-default-logging
     max-file: "5"
     compress: "true"
 
+
+# The project name is fixed (it used to be the directory name, and the kit now
+# lives in v2/): the same project as every installed v2 kit, so a host never
+# ends up with a second stack.
+name: corewaf-starter-kit
+
 networks:
   corewaf-edge:
     driver: bridge

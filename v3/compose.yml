@@ -1,0 +1,406 @@
+---
+# CoreWAF Starter Kit — customer-facing docker compose stack.
+#
+# MOUNT_DIR convention
+# --------------------
+# Every workspace bind mount in this stack uses ``${MOUNT_DIR:-${PWD}}``
+# as its source. Operators normally don't set MOUNT_DIR — the default
+# (``${PWD}``) makes the source the directory ``docker compose`` was
+# launched from (i.e. the kit repo). Operators who run the kit out of
+# a non-standard location can export MOUNT_DIR before invoking
+# install.sh / compose to override it.
+#
+# The orchestrator service additionally mounts the workspace at the
+# *same path* inside its container that the host sees on the outside
+# (``${MOUNT_DIR}:${MOUNT_DIR}``). This is the alignment that lets the
+# orchestrator's nested ``docker compose up`` calls pass relative
+# bind-mount sources through to the host docker daemon without path
+# translation — the orchestrator's view and the daemon's view of any
+# given file path are identical by construction. Init and tunnel
+# don't trigger nested bind mounts, so they can keep mounting at the
+# legacy ``/workspace`` target.
+#
+# v2 boot sequence (foundation tier only; bridge stack and WAF stack
+# are launched recursively once the orchestrator handoff is wired in
+# Phase 2):
+#
+#   1. init  — privileged, one-shot. Network Loader image in `init`
+#              mode probes the host (machine-id, hardware fingerprint,
+#              deterministic UUIDv5 instance name) via the orchestrator
+#              binary's `discover` verb. Writes discovery.json to the
+#              tunnel-state volume, exits.
+#   2. tunnel — long-lived. Network Loader image in `tunnel` mode.
+#              Decodes the homing-token envelope, generates and
+#              TPM-binds the kit's mTLS keypair via PKCS#11, generates
+#              the WG keypair, redeems against the gateway, persists
+#              the provisioning package + credentials at the handoff-
+#              contract paths, brings up wg100 inside its own netns,
+#              and runs the two-stage healthcheck plus daily /keepalive.
+#   3. caddy + caddy-bridge + alloy + valkey — long-running, kept on
+#              v0 shape until Phase 2 wires the orchestrator handoff
+#              that launches them recursively from the bridge-stack
+#              manifest.
+
+x-logging: &x-default-logging
+  driver: "json-file"
+  options:
+    max-size: "100m"
+    max-file: "5"
+    compress: "true"
+
+# Kit v3: the project name is fixed, not taken from the directory, so this
+# kit and kit v2 (same name) are the same Compose project on a host: moving a
+# kit between them keeps its containers, volumes and identity.
+name: corewaf-starter-kit
+
+networks:
+  corewaf-edge:
+    driver: bridge
+  corewaf-internal:
+    driver: bridge
+    internal: true
+  # kit-admin: shared between the foundation tunnel container and
+  # the Phase 2 bridge stack (caddy-internal, caddy-bridge, alloy
+  # all join the tunnel netns; valkey + future caddy-waf attach
+  # to kit-admin directly). The tunnel container holds a NIC on
+  # kit-admin so the netns-sharers can reach kit-admin services
+  # via that NIC. Explicit `name:` so docker compose doesn't
+  # project-prefix it; the bridge-stack compose references it by
+  # bare name as `external: true`.
+  kit-admin:
+    driver: bridge
+    name: kit-admin
+
+volumes:
+  # Shared between the foundation compose's caddy-waf service and the
+  # orchestrator-launched bridge-stack (alloy reads caddy_logs;
+  # caddy-internal writes ACME state into caddy_data). Declared here
+  # (not external) so they're created at compose-up before either
+  # consumer is up. The bridge-stack manifest declares the same names
+  # with action=keep so the orchestrator's `run` finds them and
+  # passes through. Explicit `name:` prevents docker compose's
+  # project-prefix from breaking the cross-compose alias.
+  caddy_data:    { name: caddy_data }
+  caddy_config:  { name: caddy_config }
+  # caddy-waf's OWN config/autosave dir. caddy_config is caddy-internal's
+  # (bridge-stack); sharing it meant both Caddys wrote /config/caddy/
+  # autosave.json and whichever loaded last won (a WAF --resume came back
+  # with caddy-internal's config and crash-looped). caddy_config is kept as
+  # is — existing data is not touched.
+  caddy_waf_config: { name: caddy_waf_config }
+  caddy_logs:    { name: caddy_logs }
+  # bridge_services — operator-managed file store (single flat dir). The
+  # caddy-bridge (bridge-stack) WRITES it via list/upload/delete-file; caddy-waf
+  # mounts it READ-ONLY below to consume the deposited files (CRS/data files,
+  # certs, branding). Same shared-volume pattern as caddy_data: created here,
+  # `keep` in the orchestrator service.json, `external` in the bridge-stack.
+  bridge_services: { name: bridge_services }
+  # tunnel_state — WG keypair, /redeem package, mTLS cert, ZTK
+  # secret. Explicit `name:` so docker compose doesn't project-
+  # prefix it; the bridge-stack compose mounts it as external by
+  # the bare name. Survives `compose down`; `compose down -v`
+  # wipes it and forces fresh redemption (requires new token).
+  tunnel_state:
+    name: tunnel_state
+  # kit_bundle — the bundle volume the orchestrator's attested `run` unpacks
+  # the bridge-stack bundle into (and writes its attestation record to,
+  # .corewaf/attest.json). Mounted by the orchestrator service below.
+  kit_bundle:
+    name: kit_bundle
+
+services:
+
+  # ------------------------------------------------------------------
+  # Stage 1 — Host probe (Network Loader, init mode)
+  # ------------------------------------------------------------------
+  # Runs `network-loader init`, which is a thin wrapper around the
+  # orchestrator binary's `discover` verb. Writes /var/lib/tunnel/
+  # discovery.json atomically (machine-id, hardware fingerprint,
+  # deterministic UUIDv5 instance name) for the tunnel container to
+  # read on the next boot.
+  init:
+    image: ghcr.io/ext-corero/waf/network-loader:0.1.23
+    container_name: corewaf-init
+    command: ["init", "--output", "/var/lib/tunnel/discovery.json"]
+    # init is the ONLY container in the kit that runs privileged
+    # with host access. It probes the host (machine_id, hardware
+    # fingerprint, network interfaces, kernel + CPU/memory) once,
+    # writes /var/lib/tunnel/discovery.json, exits. Subsequent
+    # containers (tunnel, orchestrator, bridge) drop to NET_ADMIN-
+    # over-own-netns and consume the file. The privilege boundary
+    # is intentional — host probes need root, the tunnel lifecycle
+    # does not.
+    privileged: true
+    pid: host
+    network_mode: host
+    volumes:
+      - ${MOUNT_DIR:-${PWD}}:/workspace
+      - tunnel_state:/var/lib/tunnel
+      # /host_proc and /host_sys: orchestrator's discovery package
+      # detects these mounts (DefaultPaths in
+      # orchestrator/internal/discovery/paths.go) and reads them
+      # in preference to the container-local /proc + /sys, which
+      # would otherwise reflect the container's view, not the host.
+      - /proc:/host_proc:ro
+      - /sys:/host_sys:ro
+      # Identity sources read directly:
+      - /sys/class/dmi/id:/sys/class/dmi/id:ro
+      - /etc/machine-id:/etc/machine-id:ro
+      - /var/lib/dbus/machine-id:/var/lib/dbus/machine-id:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    restart: "no"
+    logging: *x-default-logging
+
+  # ------------------------------------------------------------------
+  # Stage 1.5 — WireGuard tunnel (Network Loader, tunnel mode)
+  # ------------------------------------------------------------------
+  # Decodes config.ini's provisioning_token, generates and TPM-binds
+  # the kit's mTLS keypair via PKCS#11, generates the WG keypair,
+  # redeems against the operator gateway, persists artifacts at
+  # /var/lib/tunnel/{package.json, secret/ztk, mtls/cert.pem,
+  # mtls/pkcs11-uri, wg/private.key, wg/wg100.conf}, brings up wg100
+  # inside this container's own netns, applies the kit-side firewall
+  # ruleset from the gateway's firewallRules, and runs the two-stage
+  # healthcheck plus daily /keepalive cron.
+  #
+  # Phase 2 will add an `orchestrator` service that depends on this
+  # being healthy and launches the bridge stack via docker socket.
+
+  # ------------------------------------------------------------------
+  # Netns holder — owns the network namespace (and wg100), decoupling
+  # the netns lifecycle from any app container's.
+  # ------------------------------------------------------------------
+  # The tunnel and the whole bridge-stack join THIS container's netns
+  # (network_mode: service:netns / container:corewaf-netns). It does
+  # nothing but hold the namespace open (a do-nothing tail), so it has
+  # no app logic to crash and ~never restarts. wg100 is created in here
+  # by the tunnel; because the holder persists across a tunnel
+  # restart/upgrade, wg100 (a kernel object in this netns) and every
+  # bridge container's attachment SURVIVE the tunnel being recreated —
+  # closing the netns "chasm" where recreating the tunnel left the
+  # bridge stranded on a dead namespace. The kit-admin NIC the
+  # netns-sharers inherit lives here too (moved off the tunnel).
+  netns:
+    image: alpine:3.20
+    pull_policy: missing
+    container_name: corewaf-netns
+    # Operator names resolve through network-loader's forwarder (127.0.2.1)
+    # over wg100: docker keeps 127.0.0.11 for kit-internal aliases and forwards
+    # external queries here. Every netns-sharer (tunnel, bridge-stack) inherits
+    # it; docker forbids dns: on network_mode: container:. Underlay names (the
+    # gateway, the WireGuard endpoint) are resolved by network-loader through
+    # the host resolver, so redeem never depends on the tunnel.
+    dns:
+      - 127.0.2.1
+    command: ["tail", "-f", "/dev/null"]
+    networks:
+      - kit-admin
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "true"]
+      interval: 30s
+      timeout: 3s
+      retries: 1
+    logging: *x-default-logging
+
+  tunnel:
+    image: ghcr.io/ext-corero/waf/network-loader:0.1.23
+    container_name: corewaf-tunnel
+    # Kit-local state lives outside the repo in /etc/corewaf-kit (written by
+    # scripts/install.sh): the operator CA bundle (optional, first contact),
+    # and tunnel.env with the PKCS#11 PIN + store the TPM-bound identity uses.
+    command: ["tunnel", "--ca-bundle=/etc/corewaf-kit/operator-ca.crt"]
+    env_file:
+      - path: /etc/corewaf-kit/tunnel.env
+        required: true
+    restart: unless-stopped
+    cap_add:
+      - NET_ADMIN
+      - SYS_MODULE
+    # Join the holder's netns instead of owning our own. wg100 is set up
+    # here, in the holder's namespace, alongside the kit-admin NIC and
+    # every bridge-stack container. Because the holder persists across
+    # our restart/upgrade, wg100 and the bridge attachments survive us
+    # being recreated — no more orphaned netns. (network-loader's
+    # `wg-quick up` already no-ops on an existing wg100, so re-running
+    # tunnel mode against the surviving interface is safe.)
+    network_mode: "service:netns"
+    devices:
+      # TPM device for the PKCS#11/TPM-bound mTLS keypair. Soft-TPM
+      # (swtpm) substrate in the multi-VM fixture exposes /dev/tpm0
+      # the same way; hardware path uses /dev/tpmrm0 on modern
+      # kernels. Both are listed so the container picks whichever
+      # the host provides.
+      - /dev/tpmrm0:/dev/tpmrm0
+      - /dev/tpm0:/dev/tpm0
+    volumes:
+      - ${MOUNT_DIR:-${PWD}}:/workspace            # network.json + kit-version.json
+      - /etc/corewaf-kit/config.ini:/workspace/config.ini:ro   # kit-local: the enrollment token
+      - /etc/corewaf-kit:/etc/corewaf-kit:ro       # kit-local: operator CA bundle
+      - tunnel_state:/var/lib/tunnel               # keypair + package.json + mtls + ztk
+      - /lib/modules:/lib/modules:ro               # WG kernel module access
+    healthcheck:
+      # network-loader writes /var/lib/tunnel/.healthy after the
+      # foundation-tier bring-up succeeds. Compose's `service_healthy`
+      # gate uses this file's existence as the readiness signal.
+      test: ["CMD", "test", "-f", "/var/lib/tunnel/.healthy"]
+      interval: 15s
+      timeout: 5s
+      retries: 4
+      start_period: 30s
+    depends_on:
+      init:
+        condition: service_completed_successfully
+      netns:
+        condition: service_started
+    logging: *x-default-logging
+
+  # ------------------------------------------------------------------
+  # Stage 2 — Orchestrator handoff to the bridge stack (kit v3: attested)
+  # ------------------------------------------------------------------
+  # Once the tunnel is healthy, the orchestrator's attested `run` deploys
+  # the bridge stack from its published OCI bundle (KIT_BUNDLE_REF):
+  #   - pulls the bundle into the kit_bundle volume
+  #   - reads /etc/bootstrap (rendered by network-loader's tunnel mode)
+  #   - env → secrets → volumes → render → compose pull + up
+  #   - writes the attestation record (.corewaf/attest.json in the bundle)
+  #
+  # In-place mode, as the system loader runs it on platform hosts: the
+  # bundle volume's HOST directory is the service dir and is bound at that
+  # SAME path, so the bundle's relative paths (./runtime/config.alloy) mean
+  # the same thing to the orchestrator and to the host's Docker daemon.
+  # KIT_BUNDLE_DIR must be that directory (`docker volume inspect -f
+  # '{{.Mountpoint}}' kit_bundle`); the default fits Docker's default root.
+  #
+  # Registry credentials (phase 1, until the gateway's registry relay):
+  # COREWAF_REGISTRY / _USERNAME / _PASSWORD from the environment or .env;
+  # the orchestrator uses them for the bundle and the images.
+  orchestrator:
+    image: ${ORCHESTRATOR_IMAGE:-ghcr.io/ext-corero/waf/orchestrator:0.1.33}
+    # Inside the tunnel's network namespace: the registry relay is the
+    # gateway's wg0 address (registryURL), reachable only through WireGuard.
+    network_mode: "service:netns"
+    container_name: corewaf-orchestrator
+    entrypoint: ["/usr/local/bin/orchestrator"]
+    environment:
+      # The `local-file` secrets provider reads caddy-instance-uuid from
+      # <LOCALFILE_SECRETS_DIR>/caddy-instance-uuid on the tunnel_state
+      # volume (written by caddy-bridge after it registers). Plain env, not
+      # /etc/bootstrap: the overlay identity stays independent of the
+      # underlay the tunnel renders.
+      LOCALFILE_SECRETS_DIR: /var/lib/tunnel
+      COREWAF_REGISTRY: ${COREWAF_REGISTRY:-}
+      COREWAF_REGISTRY_USERNAME: ${COREWAF_REGISTRY_USERNAME:-}
+      COREWAF_REGISTRY_PASSWORD: ${COREWAF_REGISTRY_PASSWORD:-}
+    command:
+      - run
+      - --artifact-ref=${KIT_BUNDLE_REF:?set KIT_BUNDLE_REF to the bridge-stack bundle (see .env.example)}
+      - --bootstrap=/var/lib/tunnel/bootstrap
+      - --service-dir=${KIT_BUNDLE_DIR:-/var/lib/docker/volumes/kit_bundle/_data}
+      - --bundle-volume=kit_bundle
+      # Images come through the gateway's registry relay, by digest, plain
+      # HTTP inside WireGuard; the daemon never contacts a registry.
+      - --image-pull=oci
+      - --image-plain-http
+    volumes:
+      # The named mount makes Compose create kit_bundle before the
+      # same-path bind of its host directory below is resolved.
+      - kit_bundle:/kit-bundle
+      - ${KIT_BUNDLE_DIR:-/var/lib/docker/volumes/kit_bundle/_data}:${KIT_BUNDLE_DIR:-/var/lib/docker/volumes/kit_bundle/_data}
+      - tunnel_state:/var/lib/tunnel:ro
+      - /var/run/docker.sock:/var/run/docker.sock
+    depends_on:
+      tunnel:
+        condition: service_healthy
+    restart: "no"
+    logging: *x-default-logging
+
+  # ------------------------------------------------------------------
+  # Stage 3 — caddy-waf (the actual WAF instance).
+  #
+  # Lives in the foundation compose alongside init/tunnel/orchestrator
+  # because operationally it's a peer of the bridge stack — the bridge
+  # MUST tolerate caddy-waf being down or restarted (and vice versa).
+  # Three-stack lifecycle independence per kit-v2 §1.13:
+  #
+  #   1. init + tunnel + orchestrator  (this compose, foundation)
+  #   2. bridge-stack                  (launched by orchestrator from
+  #                                     manifests/bridge-stack/)
+  #   3. caddy-waf                     (this service, here)
+  #
+  # caddy-waf boots with a minimal Caddyfile baked into the image
+  # (config-init/Caddyfile) — admin :2019 listening, /health on :80
+  # for the allowlist. The bridge discovers it via the docker labels
+  # below and PATCHes its real config via the admin API (the bridge
+  # is a passive conduit; this kit doesn't carry an operator-shipped
+  # Caddyfile). depends_on the orchestrator service ensures the shared
+  # ``caddy_data`` / ``caddy_config`` / ``caddy_logs`` external volumes
+  # have been created by the bridge-stack `run`, and valkey is up.
+  # ------------------------------------------------------------------
+  caddy-waf:
+    image: ghcr.io/ext-corero/waf/caddy-waf:0.0.10
+    pull_policy: missing
+    container_name: corewaf-caddy
+    restart: unless-stopped
+    cap_add:
+      - NET_ADMIN
+      - SYS_RESOURCE
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      # valkey is on kit-admin (brought up by the bridge-stack
+      # orchestrator); resolve by service name in that network.
+      REDIS_HOST: valkey
+      REDIS_PORT: "6379"
+    volumes:
+      # Shared with the bridge-stack — ``caddy-internal`` writes its
+      # certs into caddy_data, but the WAF's own runtime state
+      # (autosave, persisted config) lives in caddy_waf_config — its own,
+      # not caddy-internal's caddy_config. Restart continuity does not use
+      # autosave: caddy-bridge re-applies the last-good fragment set from
+      # bridge_services at boot (no --resume). caddy_logs
+      # is what /actions/get-logs / alloy tail through this kit.
+      # NOTE: no /etc/caddy/Caddyfile bind-mount — the image ships a
+      # default at /etc/caddy/Caddyfile (config-init/Caddyfile via
+      # the Dockerfile symlink). The bridge replaces the active
+      # config via `POST /load` once the operator provisions it.
+      - caddy_data:/data
+      - caddy_waf_config:/config
+      - caddy_logs:/var/log/caddy
+      # Operator-deposited files (via the bridge's file-manager actions),
+      # READ-ONLY: the WAF consumes them (CRS/data files, certs, branding); the
+      # bridge owns writes. Same path as the bridge mount, for least surprise.
+      - bridge_services:/var/lib/bridge-services:ro
+    networks:
+      - kit-admin
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://127.0.0.1/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    depends_on:
+      # orchestrator brings up the bridge stack (caddy-internal,
+      # caddy-bridge, alloy, valkey) and creates the shared external
+      # volumes. Waiting on it gives us valkey + the volumes before
+      # the WAF starts.
+      orchestrator:
+        condition: service_completed_successfully
+    labels:
+      # caddy-bridge discovers its target by these labels — and
+      # ONLY these labels (the heuristic "any container with caddy in
+      # the image" matched caddy-internal too, which is wrong; the
+      # docker_controller fix in this round filters strictly on
+      # the pair below).
+      corewaf.io/managed: "true"
+      corewaf.io/role: "caddy-waf"
+      corewaf.io/admin-port: "2019"
+      # Alloy picks these up via docker-label discovery and turns this
+      # container into a metrics + logs target. Mirrors the bridge-
+      # stack pattern.
+      prometheus.io/scrape: "true"
+      prometheus.io/port: "2019"
+      prometheus.io/path: /metrics
+      loki.io/scrape: "true"
+    logging: *x-default-logging

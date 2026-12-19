@@ -1,0 +1,266 @@
+// Alloy config rendered by orchestrator at Phase 2 bring-up.
+//
+// Sink endpoints come from /var/lib/tunnel/bootstrap (which the
+// network-loader populates from the gateway's /reconnect response).
+// They are BASE URLs (scheme://host:port, no path, no trailing slash),
+// the same values the GUI queries with; this template appends each
+// protocol's push path. The kit dials them over the tunnel, the gateway
+// DNATs them into its edge Caddy, which stamps the authoritative
+// X-Scope-OrgID (the kit's tenant for Loki / Mimir / OTEL) and forwards.
+//
+// Two log sources:
+//   1. The WAF's own log FILES on the shared caddy_logs volume (the
+//      product stream: access.log, one <site>.log per site, coraza-audit.log
+//      with the WAF detections) — job="caddy".
+//   2. Container stdout/stderr of every container that opts in with
+//      a docker label — job="docker".
+// Metrics: every container that opts in with docker labels, plus Alloy's
+// own self-metrics. The opt-in labels:
+//
+//   prometheus.io/scrape: "true"   metrics target
+//   prometheus.io/port:   "<port>" container-internal scrape port
+//   prometheus.io/path:   "/path"  default /metrics
+//   loki.io/scrape:       "true"   stream stdout/stderr to Loki
+//
+// caddy-internal and caddy-bridge are wired with these labels in
+// manifests/bridge-stack/compose.yml, caddy-waf in the foundation
+// compose.yml. Adding more services to the pipeline is purely a label
+// change — no alloy.tmpl edits needed.
+//
+// Every line and series carries tenant=<xorg_scope_id> (what the GUI
+// selects on) and hw_id=<this kit> (tells kits of one tenant apart).
+//
+// Destinations (telemetry-path doc F2): each sink's url is the STANDARD
+// address (loki_url / mimir_url / otel_url) — the gateway intercepts it and
+// forwards to this kit's tenant's provisioned sink. The kit names that sink
+// (loki_sink / …) in X-Corewaf-Sink: informational on the gateway path (the
+// gateway routes by its own data and counts a mismatch); it is the hook for
+// sending to a customer-chosen destination directly (F0).
+//
+// An empty loki_url / mimir_url renders an empty endpoint — alloy logs
+// the missing config and the component stays idle rather than crashing.
+
+logging {
+	level  = "info"
+	format = "logfmt"
+}
+
+// --------------------------------------------------------------
+// Discovery — every running container on this docker daemon.
+// Refresh every 30s; opt-in via labels filtered below.
+// --------------------------------------------------------------
+discovery.docker "containers" {
+	host             = "unix:///var/run/docker.sock"
+	refresh_interval = "30s"
+}
+
+// --------------------------------------------------------------
+// Metrics — keep targets where prometheus.io/scrape="true".
+// Promote the port + path labels onto Prometheus' wire shape.
+// --------------------------------------------------------------
+discovery.relabel "metrics" {
+	targets = discovery.docker.containers.targets
+
+	// Keep only containers that opted in.
+	rule {
+		source_labels = ["__meta_docker_container_label_prometheus_io_scrape"]
+		regex         = "true"
+		action        = "keep"
+	}
+
+	// Scrape host: containers on their own network (caddy-waf on
+	// kit-admin) at their container IP; containers that share the
+	// tunnel netns (network_mode: container:…) at 127.0.0.1 — alloy
+	// lives in that netns too. A blanket 127.0.0.1 would scrape
+	// caddy-internal's :2019 in place of caddy-waf's.
+	rule {
+		source_labels = ["__meta_docker_network_ip"]
+		target_label  = "__tmp_host"
+		regex         = "(.+)"
+	}
+	rule {
+		source_labels = ["__meta_docker_container_network_mode"]
+		target_label  = "__tmp_host"
+		regex         = "container:.*"
+		replacement   = "127.0.0.1"
+	}
+	// `prometheus.io/port` → the target's :port. discovery.docker emits
+	// one target per exposed port; they all collapse to this one address
+	// and the scraper de-duplicates identical targets.
+	rule {
+		source_labels = ["__tmp_host", "__meta_docker_container_label_prometheus_io_port"]
+		separator     = ";"
+		target_label  = "__address__"
+		regex         = "(.+);(.+)"
+		replacement   = "$1:$2"
+	}
+
+	// Optional path override.
+	rule {
+		source_labels = ["__meta_docker_container_label_prometheus_io_path"]
+		target_label  = "__metrics_path__"
+		regex         = "(.+)"
+	}
+
+	// Friendly labels on the wire.
+	rule {
+		source_labels = ["__meta_docker_container_name"]
+		target_label  = "container"
+		// docker prepends "/" to container names; strip it.
+		regex         = "/(.*)"
+		replacement   = "$1"
+	}
+}
+
+prometheus.scrape "kit" {
+	targets         = discovery.relabel.metrics.output
+	job_name        = "kit"
+	scrape_interval = "30s"
+	forward_to      = [prometheus.remote_write.default.receiver]
+}
+
+// Alloy's own self-metrics — always scraped, regardless of labels.
+prometheus.exporter.self "alloy" {}
+
+prometheus.scrape "alloy_self" {
+	targets         = prometheus.exporter.self.alloy.targets
+	scrape_interval = "60s"
+	forward_to      = [prometheus.remote_write.default.receiver]
+}
+
+// --------------------------------------------------------------
+// Logs (1) — the WAF's log files on caddy_logs (mounted at /caddy_logs).
+// Caddy rolls a file by renaming it to <name>-<timestamp>.log; those
+// backups are excluded, or each roll would re-ship the whole file.
+// tail_from_end: a first start (no saved position yet) begins at the
+// end instead of replaying days-old content; positions live in
+// alloy_data, so restarts resume where they stopped.
+// --------------------------------------------------------------
+local.file_match "waf" {
+	path_targets = [{
+		__path__         = "/caddy_logs/*.log",
+		__path_exclude__ = "/caddy_logs/*-[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T*.log",
+		job              = "caddy",
+	}]
+	sync_period = "30s"
+}
+
+// log = the file's base name: access, coraza-audit, or the site's name.
+discovery.relabel "waf_files" {
+	targets = local.file_match.waf.targets
+
+	rule {
+		source_labels = ["__path__"]
+		target_label  = "log"
+		regex         = "/caddy_logs/(.+)\\.log"
+	}
+}
+
+loki.source.file "waf" {
+	targets       = discovery.relabel.waf_files.output
+	tail_from_end = true
+	forward_to    = [loki.process.waf.receiver]
+}
+
+// Caddy logs are JSON with "ts" in Unix seconds — use it as the event
+// time. Lines without it (coraza-audit) keep the read time.
+loki.process "waf" {
+	stage.json {
+		expressions = { ts = "ts" }
+	}
+	stage.timestamp {
+		source = "ts"
+		format = "Unix"
+	}
+	forward_to = [loki.write.default.receiver]
+}
+
+// --------------------------------------------------------------
+// Logs (2) — container stdout/stderr, containers labeled
+// loki.io/scrape="true", via the docker engine API.
+// --------------------------------------------------------------
+discovery.relabel "logs" {
+	targets = discovery.docker.containers.targets
+
+	rule {
+		source_labels = ["__meta_docker_container_label_loki_io_scrape"]
+		regex         = "true"
+		action        = "keep"
+	}
+	rule {
+		source_labels = ["__meta_docker_container_name"]
+		target_label  = "container"
+		regex         = "/(.*)"
+		replacement   = "$1"
+	}
+	rule {
+		target_label = "job"
+		replacement  = "docker"
+	}
+}
+
+loki.source.docker "kit" {
+	host       = "unix:///var/run/docker.sock"
+	targets    = discovery.relabel.logs.output
+	forward_to = [loki.write.default.receiver]
+}
+
+// --------------------------------------------------------------
+// Sinks — endpoint base URLs come from the bootstrap-rendered env
+// (alloy.tmpl is a Go text/template, missingkey=error; the orchestrator
+// substitutes from /etc/bootstrap: loki_url / mimir_url / otel_url
+// resolved at /reconnect time). Optional keys are read with `index`,
+// which yields "" for an absent key instead of failing the render.
+//
+// loki.write and prometheus.remote_write accept empty endpoint URLs
+// — alloy logs the missing config and the component stays idle.
+// otelcol.exporter.otlphttp DOES NOT: "at least one endpoint must
+// be specified" errors at config-load time and refuses startup. So
+// the otelcol block below is wrapped in an `if` directive to omit
+// the component entirely when no upstream is configured. Nothing
+// else in this template references it, so omitting is safe.
+// --------------------------------------------------------------
+loki.write "default" {
+	endpoint {
+		url = "{{ if .Env.loki_url }}{{ .Env.loki_url }}/loki/api/v1/push{{ end }}"
+{{- if index .Env "loki_sink" }}
+		headers = { "X-Corewaf-Sink" = "{{ index .Env "loki_sink" }}" }
+{{- end }}
+	}
+	external_labels = {
+{{- if index .Env "xorg_scope_id" }}
+		tenant = "{{ index .Env "xorg_scope_id" }}",
+{{- end }}
+{{- if index .Env "hw_id" }}
+		hw_id  = "{{ index .Env "hw_id" }}",
+{{- end }}
+	}
+}
+
+prometheus.remote_write "default" {
+	endpoint {
+		url = "{{ if .Env.mimir_url }}{{ .Env.mimir_url }}/api/v1/push{{ end }}"
+{{- if index .Env "mimir_sink" }}
+		headers = { "X-Corewaf-Sink" = "{{ index .Env "mimir_sink" }}" }
+{{- end }}
+	}
+	external_labels = {
+{{- if index .Env "xorg_scope_id" }}
+		tenant = "{{ index .Env "xorg_scope_id" }}",
+{{- end }}
+{{- if index .Env "hw_id" }}
+		hw_id  = "{{ index .Env "hw_id" }}",
+{{- end }}
+	}
+}
+
+{{ if .Env.otel_url }}
+otelcol.exporter.otlphttp "default" {
+	client {
+		endpoint = "{{ .Env.otel_url }}"
+{{- if index .Env "otel_sink" }}
+		headers  = { "X-Corewaf-Sink" = "{{ index .Env "otel_sink" }}" }
+{{- end }}
+	}
+}
+{{ end }}

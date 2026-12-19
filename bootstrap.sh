@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# CoreWAF Starter Kit — curl-pipe bootstrap.
+# CoreWAF Starter Kit — curl-pipe bootstrap (kit v3).
+#
+# Installs kit v3 from the v3/ directory. Kit v2 (legacy): bootstrap-v2.sh.
 #
 # Verifies prereqs, fetches (or refreshes) the kit, hands off to
 # scripts/install.sh.
@@ -22,6 +24,8 @@
 #   COREWAF_DIR        Where to clone (default: ./corewaf-starter-kit)
 #   INSTANCE_COMMENT   Free-form instance label (alias: COREWAF_INSTANCE_COMMENT)
 #   NO_UP=1            Don't run `docker compose up` after writing config.ini
+#   KIT_BUNDLE_REF     The kit bundle to run (required for now; see v3/scripts/install.sh)
+#   COREWAF_KIT_SOFT_TPM=deny  Refuse a software TPM when the host has none
 
 set -euo pipefail
 
@@ -61,4 +65,5 @@ cd "${TARGET_DIR}"
 INSTALL_ARGS=()
 [ "${NO_UP:-0}" = "1" ] && INSTALL_ARGS+=("--no-up")
 
+cd v3
 exec ./scripts/install.sh "${INSTALL_ARGS[@]}"
