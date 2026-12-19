@@ -48,10 +48,9 @@ x-logging: &x-default-logging
     max-file: "5"
     compress: "true"
 
-
-# The project name is fixed (it used to be the directory name, and the kit now
-# lives in v2/): the same project as every installed v2 kit, so a host never
-# ends up with a second stack.
+# Kit v3: the project name is fixed, not taken from the directory, so this
+# kit and kit v2 (same name) are the same Compose project on a host: moving a
+# kit between them keeps its containers, volumes and identity.
 name: corewaf-starter-kit
 
 networks:
@@ -103,6 +102,11 @@ volumes:
   # wipes it and forces fresh redemption (requires new token).
   tunnel_state:
     name: tunnel_state
+  # kit_bundle — the bundle volume the orchestrator's attested `run` unpacks
+  # the bridge-stack bundle into (and writes its attestation record to,
+  # .corewaf/attest.json). Mounted by the orchestrator service below.
+  kit_bundle:
+    name: kit_bundle
 
 services:
 
@@ -115,7 +119,7 @@ services:
   # deterministic UUIDv5 instance name) for the tunnel container to
   # read on the next boot.
   init:
-    image: ghcr.io/ext-corero/waf/network-loader:0.1.22
+    image: ghcr.io/ext-corero/waf/network-loader:0.1.23
     container_name: corewaf-init
     command: ["init", "--output", "/var/lib/tunnel/discovery.json"]
     # init is the ONLY container in the kit that runs privileged
@@ -200,7 +204,7 @@ services:
     logging: *x-default-logging
 
   tunnel:
-    image: ghcr.io/ext-corero/waf/network-loader:0.1.22
+    image: ghcr.io/ext-corero/waf/network-loader:0.1.23
     container_name: corewaf-tunnel
     command: ["tunnel"]
     restart: unless-stopped
@@ -244,61 +248,57 @@ services:
     logging: *x-default-logging
 
   # ------------------------------------------------------------------
-  # Stage 2 — Orchestrator handoff to the bridge stack
+  # Stage 2 — Orchestrator handoff to the bridge stack (kit v3: attested)
   # ------------------------------------------------------------------
-  # Once the tunnel is healthy, run the orchestrator binary's
-  # `compose up` against the bridge-stack manifest. This:
-  #   - reads /etc/bootstrap (rendered by network-loader's tunnel
-  #     mode from the /redeem package)
-  #   - expands ${VAR} in manifests/bridge-stack/compose.yml
-  #   - launches caddy-internal, caddy-bridge, alloy, valkey
+  # Once the tunnel is healthy, the orchestrator's attested `run` deploys
+  # the bridge stack from its published OCI bundle (KIT_BUNDLE_REF):
+  #   - pulls the bundle into the kit_bundle volume
+  #   - reads /etc/bootstrap (rendered by network-loader's tunnel mode)
+  #   - env → secrets → volumes → render → compose pull + up
+  #   - writes the attestation record (.corewaf/attest.json in the bundle)
   #
-  # Uses the network-loader image as a strict superset of the
-  # orchestrator base — the orchestrator binary is at
-  # /usr/local/bin/orchestrator inside both. We override the
-  # entrypoint to bypass network-loader's CLI dispatch.
+  # In-place mode, as the system loader runs it on platform hosts: the
+  # bundle volume's HOST directory is the service dir and is bound at that
+  # SAME path, so the bundle's relative paths (./runtime/config.alloy) mean
+  # the same thing to the orchestrator and to the host's Docker daemon.
+  # KIT_BUNDLE_DIR must be that directory (`docker volume inspect -f
+  # '{{.Mountpoint}}' kit_bundle`); the default fits Docker's default root.
+  #
+  # Registry credentials (phase 1, until the gateway's registry relay):
+  # COREWAF_REGISTRY / _USERNAME / _PASSWORD from the environment or .env;
+  # the orchestrator uses them for the bundle and the images.
   orchestrator:
-    image: ghcr.io/ext-corero/waf/network-loader:0.1.22
+    image: ${ORCHESTRATOR_IMAGE:-ghcr.io/ext-corero/waf/orchestrator:0.1.33}
+    # Inside the tunnel's network namespace: the registry relay is the
+    # gateway's wg0 address (registryURL), reachable only through WireGuard.
+    network_mode: "service:netns"
     container_name: corewaf-orchestrator
     entrypoint: ["/usr/local/bin/orchestrator"]
-    # MOUNT_DIR convention (see top-of-file comment): we bind-mount
-    # the kit repo at the SAME path inside the orchestrator container
-    # that the host sees on the outside. Relative bind-mount sources
-    # in the bridge-stack compose (./runtime/config.alloy etc.) then
-    # resolve to identical paths on both sides — when the orchestrator
-    # asks the host docker daemon to bind-mount a rendered config,
-    # the path translates trivially because there's nothing to
-    # translate.
-    # `compose up`, the orchestrator's full LOCAL pipeline (development
-    # control, unattested): load manifest → build env → secrets → apply
-    # networks/volumes (caddy_data, caddy_config, caddy_logs, alloy_data,
-    # valkey_data, ...) → render templates → docker compose pull + up.
-    # Since orchestrator 0.1.10 `run` deploys only from an OCI artifact
-    # (--artifact-ref, attested) and has no --manifest; `compose up` is
-    # its local twin and does the same steps from the files in the kit.
-    # Moving the bridge stack to an attested `run` means publishing it as
-    # a bundle — a later step.
     environment:
-      # The orchestrator's `local-file` secrets provider reads the
-      # caddy-instance-uuid from <LOCALFILE_SECRETS_DIR>/caddy-instance-uuid
-      # on the tunnel_state volume (written by caddy-bridge after it
-      # registers and learns its api-minted meta.uuid). Fetched as a
-      # secret → merged into env as CADDY_INSTANCE_UUID → expanded into
-      # the bridge-stack compose's overlay-site label.
-      #
-      # Set as a PLAIN env here, NOT via /etc/bootstrap: the overlay
-      # identity cycle must stay independent of the underlay (the
-      # tunnel renders /etc/bootstrap). Swapping to a centralized store
-      # later (WSM, AWS Secrets Manager) is a manifest `provider:`
-      # change only — this var simply goes unused then.
+      # The `local-file` secrets provider reads caddy-instance-uuid from
+      # <LOCALFILE_SECRETS_DIR>/caddy-instance-uuid on the tunnel_state
+      # volume (written by caddy-bridge after it registers). Plain env, not
+      # /etc/bootstrap: the overlay identity stays independent of the
+      # underlay the tunnel renders.
       LOCALFILE_SECRETS_DIR: /var/lib/tunnel
+      COREWAF_REGISTRY: ${COREWAF_REGISTRY:-}
+      COREWAF_REGISTRY_USERNAME: ${COREWAF_REGISTRY_USERNAME:-}
+      COREWAF_REGISTRY_PASSWORD: ${COREWAF_REGISTRY_PASSWORD:-}
     command:
-      - compose
-      - up
-      - --manifest=${MOUNT_DIR:-${PWD}}/manifests/bridge-stack/service.json
+      - run
+      - --artifact-ref=${KIT_BUNDLE_REF:?set KIT_BUNDLE_REF to the bridge-stack bundle (see .env.example)}
       - --bootstrap=/var/lib/tunnel/bootstrap
+      - --service-dir=${KIT_BUNDLE_DIR:-/var/lib/docker/volumes/kit_bundle/_data}
+      - --bundle-volume=kit_bundle
+      # Images come through the gateway's registry relay, by digest, plain
+      # HTTP inside WireGuard; the daemon never contacts a registry.
+      - --image-pull=oci
+      - --image-plain-http
     volumes:
-      - ${MOUNT_DIR:-${PWD}}:${MOUNT_DIR:-${PWD}}
+      # The named mount makes Compose create kit_bundle before the
+      # same-path bind of its host directory below is resolved.
+      - kit_bundle:/kit-bundle
+      - ${KIT_BUNDLE_DIR:-/var/lib/docker/volumes/kit_bundle/_data}:${KIT_BUNDLE_DIR:-/var/lib/docker/volumes/kit_bundle/_data}
       - tunnel_state:/var/lib/tunnel:ro
       - /var/run/docker.sock:/var/run/docker.sock
     depends_on:

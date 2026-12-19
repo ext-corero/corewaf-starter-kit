@@ -15,14 +15,15 @@
       "templates/alloy.tmpl"
     ],
     "variables": {
-      "CADDY_BRIDGE_IMAGE": "ghcr.io/ext-corero/waf/caddy-bridge:0.0.22",
-      "CADDY_INTERNAL_IMAGE": "ghcr.io/ext-corero/services/core/caddy-docker-proxy:1.0.11",
-      "ALLOY_IMAGE": "grafana/alloy:v1.7.5",
-      "VALKEY_IMAGE": "valkey/valkey:8",
+      "CADDY_BRIDGE_IMAGE": "${kit_registry}/waf-caddy-bridge:0.0.19@sha256:a576d1285397af4d6206de25bec92fb5c131dbf2cc8872de35d71c1a1dff7807",
+      "CADDY_INTERNAL_IMAGE": "${kit_registry}/caddy-docker-proxy:1.0.11@sha256:dee316b5b5a71fba8e4c37c0d77666b91993ee22dd97c302136a4caefe1049c5",
+      "ALLOY_IMAGE": "${kit_registry}/alloy:v1.7.5@sha256:886facd20af12b6263869e5d636783d2166de9fb263f4045fe6eb3b894da2fef",
+      "VALKEY_IMAGE": "${kit_registry}/valkey:8@sha256:714a930c76d0122f7233ef9a8a86341156e08db5cbeecb3ba8ca745d4e41d7cf",
       "NETNS_CONTAINER_NAME": "corewaf-netns",
       "ADMIN_NETWORK_NAME": "kit-admin"
     },
     "docker": {
+      "projectName": "bridge-stack",
       "networks": [],
       "volumes": [
         {"caddy_data": "keep"},
