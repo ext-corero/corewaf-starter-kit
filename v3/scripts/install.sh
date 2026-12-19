@@ -39,9 +39,10 @@ TPM_DEVICE="${COREWAF_TPM_DEVICE:-/dev/tpmrm0}"
 SOFT_TPM="${COREWAF_KIT_SOFT_TPM:-allow}"
 # The kit's one public image, network-loader (Alpine), at the version the
 # compose file runs: the installer's helper containers use it, so a fresh kit
-# pulls no other image. swtpm is its Alpine package, installed into a copy of
-# that image and extracted as a self-contained tree the host's systemd runs
-# chrooted (RootDirectory) — no distro packages needed.
+# pulls no other image. swtpm is its Alpine package, installed by that image's
+# apk into an empty root (swtpm + its libraries only) and extracted as a
+# self-contained tree the host's systemd runs chrooted (RootDirectory) — no
+# distro packages needed.
 KIT_IMAGE="$(grep -m1 -oE 'ghcr\.io/ext-corero/waf/network-loader:[^[:space:]"]+' "${KIT_ROOT}/compose.yml")"
 [ -n "${KIT_IMAGE}" ] || { echo "ERROR: no network-loader image in ${KIT_ROOT}/compose.yml" >&2; exit 1; }
 DO_UP=1
@@ -72,10 +73,12 @@ install_soft_tpm() {
     echo tpm_vtpm_proxy | as_root tee /etc/modules-load.d/corewaf-swtpm.conf >/dev/null
     if [ ! -x /opt/swtpm/usr/bin/swtpm ]; then
         local c="corewaf-swtpm-build-$$"
-        as_root docker create --name "$c" --entrypoint sh "${KIT_IMAGE}" -c 'apk add --no-cache swtpm >/dev/null' >/dev/null
+        # swtpm and its libraries only, into an empty root (/out) — not the
+        # whole image (~21 MB instead of ~324 MB)
+        as_root docker create --name "$c" --entrypoint sh "${KIT_IMAGE}" -c 'apk add --quiet --no-cache --root /out --initdb --keys-dir /etc/apk/keys --repositories-file /etc/apk/repositories swtpm' >/dev/null
         as_root docker start -a "$c" || { as_root docker rm -f "$c" >/dev/null; fail "could not build the swtpm tree"; }
         as_root mkdir -p /opt/swtpm
-        as_root docker export "$c" | as_root tar -x -C /opt/swtpm
+        as_root docker cp "$c:/out" - | as_root tar -x -C /opt/swtpm --strip-components=1 --exclude='out/dev/*'
         as_root docker rm "$c" >/dev/null
     fi
     as_root mkdir -p /var/lib/swtpm
