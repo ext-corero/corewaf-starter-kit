@@ -29,9 +29,10 @@ env:
   IMAGE: ext-corero/waf/kit-bundle
   NAME: kit-bundle
   BUNDLE_DIR: v3/manifests/bridge-stack
-  # The orchestrator that packages the bundle (the same that runs it on kits),
-  # from the ECR twin: this repo's token cannot read the private GHCR package.
-  ORCHESTRATOR: io.corewaf.ghcr/ext-corero/waf/orchestrator:0.1.33
+  # The orchestrator that packages the bundle: the one kits run, inside the
+  # network-loader image (the bare orchestrator image is a base, never run),
+  # from the ECR twin.
+  LOADER: io.corewaf.ghcr/ext-corero/waf/network-loader:0.1.24
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
 
 jobs:
@@ -74,7 +75,7 @@ jobs:
         uses: aws-actions/amazon-ecr-login@v2
 
       - name: Orchestrator image
-        run: echo "ORCHESTRATOR_IMAGE=${{ vars.ECR_REGISTRY }}/${ORCHESTRATOR}" >> "$GITHUB_ENV"
+        run: echo "ORCHESTRATOR_IMAGE=${{ vars.ECR_REGISTRY }}/${LOADER}" >> "$GITHUB_ENV"
 
       - name: Validate the bundle
         run: |
