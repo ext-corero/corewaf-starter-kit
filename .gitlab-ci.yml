@@ -34,6 +34,8 @@ kit-bundle-version:
   stage: version
   image: ${COREWAF_BUILD_IMAGE}
   extends: .kit-bundle-rules
+  before_script:
+    - eval "$(devbox shellenv --config /code)"   # the build image's tools (git, curl, jq) on PATH
   script:
     - VERSION=$(bash cicd/scripts/next-version.sh "${REGISTRY}" "corewaf/kit-bundle" "${BUNDLE_DIR}/VERSION" kit-bundle)
     - |
