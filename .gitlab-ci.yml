@@ -1,0 +1,40 @@
+# kit-bundle — kit v3's bundle (v3/manifests/bridge-stack) as an OCI artifact,
+# on every CI face the same way: the default branch reserves the version as git
+# tag kit-bundle/<version> (cicd/scripts/tag-build.sh) before pushing. The job
+# runs in the System Loader image, which carries the orchestrator (the same one
+# publish uses). GitHub twin: .github/workflows/kit-bundle.yml.
+stages:
+  - build
+
+variables:
+  REGISTRY: $COREWAF_REGISTRY
+  BUNDLE_DIR: v3/manifests/bridge-stack
+
+include:
+  # gitlab.com face only (runner tag, pin file); skipped elsewhere.
+  - project: tierpoint/iso/corewaf/workspace
+    ref: main
+    file: cicd/pipelines/gitlab-com.yml
+    rules:
+      - if: $CI_SERVER_HOST == "gitlab.com"
+
+build-kit-bundle:
+  stage: build
+  image: ${COREWAF_REGISTRY}/corewaf/system-loader:0.1.17
+  script:
+    - VERSION=$(bash cicd/scripts/next-version.sh "${REGISTRY}" "corewaf/kit-bundle" "${BUNDLE_DIR}/VERSION" kit-bundle)
+    - echo "Building corewaf/kit-bundle → ${VERSION}"
+    - (cd "${BUNDLE_DIR}" && orchestrator --dry-run package push --manifest service.json --ref "${REGISTRY}/corewaf/kit-bundle:${VERSION}" --no-sign)
+    - |
+      if [ "$CI_COMMIT_BRANCH" = "$CI_DEFAULT_BRANCH" ] || [ "$CI_PIPELINE_SOURCE" = "web" ] || [ "$CI_PIPELINE_SOURCE" = "api" ]; then
+        bash cicd/scripts/tag-build.sh kit-bundle "${VERSION}"
+        export COREWAF_REGISTRY="${REGISTRY%%/*}" COREWAF_REGISTRY_USERNAME="${COREWAF_REGISTRY_USER}" COREWAF_REGISTRY_PASSWORD="${COREWAF_REGISTRY_PASSWORD}"
+        (cd "${BUNDLE_DIR}" && orchestrator package push --manifest service.json --ref "${REGISTRY}/corewaf/kit-bundle:${VERSION}" --artifact-type none --no-sign)
+      fi
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "web" || $CI_PIPELINE_SOURCE == "api"
+    - if: $CI_PIPELINE_SOURCE == "push"
+      changes:
+        - v3/manifests/bridge-stack/**/*
+        - .gitlab-ci.yml
+        - cicd/scripts/*.sh

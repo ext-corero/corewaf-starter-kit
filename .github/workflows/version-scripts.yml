@@ -1,0 +1,14 @@
+# Tests for the version rules (cicd/scripts/test-version.sh).
+name: version-scripts
+on:
+  pull_request:
+    paths: ["cicd/scripts/*.sh", ".github/workflows/version-scripts.yml"]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash cicd/scripts/test-version.sh

@@ -1,0 +1,118 @@
+# GitHub mirror of the kit-bundle job in .gitlab-ci.yml.
+#
+# Builds kit v3's bundle (v3/manifests/bridge-stack: the attested bridge stack
+# + the WAF) as an OCI artifact with the orchestrator, on every change; on main
+# reserves the version as git tag kit-bundle/<version> and pushes it to GHCR,
+# then copies it byte for byte to the ECR twin (same digest). Kits pull it
+# through their gateway's registry relay from the site registry, which publish
+# fills from these (versions.json images "kit-bundle": "*").
+#
+# Bundle: ghcr.io/ext-corero/waf/kit-bundle
+name: kit-bundle
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "v3/manifests/bridge-stack/**"
+      - ".github/workflows/kit-bundle.yml"
+      - "cicd/scripts/*.sh"
+  pull_request:
+    paths:
+      - "v3/manifests/bridge-stack/**"
+      - ".github/workflows/kit-bundle.yml"
+      - "cicd/scripts/*.sh"
+  workflow_dispatch: {}
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE: ext-corero/waf/kit-bundle
+  NAME: kit-bundle
+  BUNDLE_DIR: v3/manifests/bridge-stack
+  # The orchestrator that packages the bundle (the same that runs it on kits),
+  # from the ECR twin: this repo's token cannot read the private GHCR package.
+  ORCHESTRATOR: io.corewaf.ghcr/ext-corero/waf/orchestrator:0.1.33
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write   # tag-build.sh pushes the version tag
+      packages: write
+    env:
+      PUBLISH: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main') }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Compute version
+        id: version
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VERSION=$(bash cicd/scripts/next-version.sh "${REGISTRY}" "${IMAGE}" "${BUNDLE_DIR}/VERSION" "${NAME}")
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "Building ${IMAGE} → ${VERSION}"
+
+      - name: Login to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # ECR (every event): the orchestrator image comes from the ECR twin, and
+      # on main the bundle is copied there.
+      - name: Configure AWS credentials (ECR)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Login to ECR
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Orchestrator image
+        run: echo "ORCHESTRATOR_IMAGE=${{ vars.ECR_REGISTRY }}/${ORCHESTRATOR}" >> "$GITHUB_ENV"
+
+      - name: Validate the bundle
+        run: |
+          docker run --rm -w /svc -v "$PWD/${BUNDLE_DIR}:/svc:ro" --entrypoint /usr/local/bin/orchestrator \
+            "${ORCHESTRATOR_IMAGE}" --dry-run package push --manifest service.json \
+            --ref "${REGISTRY}/${IMAGE}:${{ steps.version.outputs.version }}" --no-sign
+
+      # The tag is the reservation: a lost race fails here, before any push.
+      - name: Reserve version tag
+        if: env.PUBLISH == 'true'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bash cicd/scripts/tag-build.sh "${NAME}" "${{ steps.version.outputs.version }}"
+
+      - name: Push to GHCR
+        if: env.PUBLISH == 'true'
+        env:
+          COREWAF_REGISTRY: ghcr.io
+          COREWAF_REGISTRY_USERNAME: ${{ github.actor }}
+          COREWAF_REGISTRY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -w /svc -v "$PWD/${BUNDLE_DIR}:/svc:ro" \
+            -e COREWAF_REGISTRY -e COREWAF_REGISTRY_USERNAME -e COREWAF_REGISTRY_PASSWORD \
+            --entrypoint /usr/local/bin/orchestrator "${ORCHESTRATOR_IMAGE}" \
+            package push --manifest service.json --ref "${REGISTRY}/${IMAGE}:${{ steps.version.outputs.version }}" --no-sign
+
+      # ECR twin: the same artifact, copied byte for byte (same digest).
+      - name: Copy to the ECR twin
+        if: env.PUBLISH == 'true'
+        env:
+          ECR_REPO: ${{ vars.ECR_PREFIX }}/ext-corero/waf/kit-bundle
+          ECR_REGISTRY: ${{ vars.ECR_REGISTRY }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          aws ecr describe-repositories --repository-names "$ECR_REPO" >/dev/null 2>&1 \
+            || aws ecr create-repository --repository-name "$ECR_REPO" --image-scanning-configuration scanOnPush=true >/dev/null
+          V="${{ steps.version.outputs.version }}"
+          skopeo copy -q --all --src-creds "${{ github.actor }}:${GHCR_TOKEN}" \
+            --dest-creds "AWS:$(aws ecr get-login-password)" \
+            "docker://${REGISTRY}/${IMAGE}:${V}" "docker://${ECR_REGISTRY}/${ECR_REPO}:${V}"
+          echo "Pushed ${REGISTRY}/${IMAGE}:${V} and ${ECR_REGISTRY}/${ECR_REPO}:${V}"

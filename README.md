@@ -20,7 +20,7 @@ project `corewaf-starter-kit`, so a host runs one kit at a time.
 ## Install kit v3
 
 ```bash
-TOKEN=v1.eyJ... KIT_BUNDLE_REF=<kit bundle> \
+TOKEN=v1.eyJ... KIT_BUNDLE=kit-bundle:<version>@sha256:<digest> \
   bash <(curl -fsSL https://raw.githubusercontent.com/ext-corero/corewaf-starter-kit/main/bootstrap.sh)
 ```
 
@@ -39,9 +39,9 @@ host, then starts the kit:
 3. **Bring-up:** init, then the tunnel (enroll or reconnect), then the attested
    bridge stack and the WAF.
 
-Interim, until the kit bundle also comes through the relay: `KIT_BUNDLE_REF`
-and a registry login for it (`COREWAF_REGISTRY`, `COREWAF_REGISTRY_USERNAME`,
-`COREWAF_REGISTRY_PASSWORD`) are given to the installer.
+The kit holds **no registry credential**: the bundle (`KIT_BUNDLE`, the
+approved `<name>[:<tag>]@sha256:<digest>`) and every image come through the
+gateway's registry relay, by digest.
 
 ## Install kit v2 (legacy)
 
@@ -53,8 +53,8 @@ TOKEN=v1.eyJ... bash <(curl -fsSL https://raw.githubusercontent.com/ext-corero/c
 
 - Docker with the Compose plugin (v2), and `git`.
 - Root, or `sudo` (TPM and `/etc/corewaf-kit` setup).
-- Reach to your CoreWAF gateway (WireGuard). Kit v3 pulls its images through
-  the gateway; for now the kit bundle comes from its registry directly.
+- Reach to your CoreWAF gateway (WireGuard). Kit v3 pulls its bundle and
+  images through the gateway.
 
 ## License
 
