@@ -5,7 +5,6 @@
     "description": "Customer-facing CoreWAF kit. v2 Phase 1 ships the foundation tier only (Network Loader image: init + tunnel). Phase 2 will add the orchestrator handoff that launches the bridge stack from a manifest.",
     "sources": {
       "ghcr.io/ext-corero/waf/network-loader": "latest",
-      "ghcr.io/ext-corero/waf/orchestrator": "latest",
       "ghcr.io/ext-corero/waf/caddy-bridge": "0.0.19",
       "ghcr.io/ext-corero/waf/caddy-waf": "latest",
       "valkey/valkey": "8",
