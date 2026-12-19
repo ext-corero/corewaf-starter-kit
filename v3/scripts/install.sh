@@ -198,5 +198,7 @@ while [ "$(date +%s)" -lt "${deadline}" ]; do
 done
 [ "${status}" = healthy ] || { as_root docker compose logs --tail=40 tunnel >&2; fail "the tunnel did not become healthy within 120s"; }
 step "the kit (attested bridge stack + WAF)"
-as_root docker compose up -d
+# --remove-orphans: a kit moving from v2 has its WAF (corewaf-caddy) in this
+# project; in v3 the WAF is part of the attested bundle, which recreates it.
+as_root docker compose up -d --remove-orphans
 note "Kit v3 is up. Logs: cd '${KIT_ROOT}' && sudo docker compose logs -f tunnel orchestrator"
