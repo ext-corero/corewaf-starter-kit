@@ -29,8 +29,9 @@ env:
   IMAGE: ext-corero/waf/kit-bundle
   NAME: kit-bundle
   BUNDLE_DIR: v3/manifests/bridge-stack
-  # The orchestrator that packages the bundle (the same that runs it on kits).
-  ORCHESTRATOR_IMAGE: ghcr.io/ext-corero/waf/orchestrator:0.1.33
+  # The orchestrator that packages the bundle (the same that runs it on kits),
+  # from the ECR twin: this repo's token cannot read the private GHCR package.
+  ORCHESTRATOR: io.corewaf.ghcr/ext-corero/waf/orchestrator:0.1.33
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
 
 jobs:
@@ -60,6 +61,21 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      # ECR (every event): the orchestrator image comes from the ECR twin, and
+      # on main the bundle is copied there.
+      - name: Configure AWS credentials (ECR)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Login to ECR
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Orchestrator image
+        run: echo "ORCHESTRATOR_IMAGE=${{ vars.ECR_REGISTRY }}/${ORCHESTRATOR}" >> "$GITHUB_ENV"
+
       - name: Validate the bundle
         run: |
           docker run --rm -w /svc -v "$PWD/${BUNDLE_DIR}:/svc:ro" --entrypoint /usr/local/bin/orchestrator \
@@ -86,14 +102,6 @@ jobs:
             package push --manifest service.json --ref "${REGISTRY}/${IMAGE}:${{ steps.version.outputs.version }}" --no-sign
 
       # ECR twin: the same artifact, copied byte for byte (same digest).
-      - name: Configure AWS credentials (ECR)
-        if: env.PUBLISH == 'true'
-        uses: aws-actions/configure-aws-credentials@v4
-        with:
-          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
-          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
-          aws-region: ${{ vars.AWS_REGION }}
-
       - name: Copy to the ECR twin
         if: env.PUBLISH == 'true'
         env:
