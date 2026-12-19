@@ -37,9 +37,13 @@ KIT_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 KIT_DIR="${COREWAF_KIT_DIR:-/etc/corewaf-kit}"
 TPM_DEVICE="${COREWAF_TPM_DEVICE:-/dev/tpmrm0}"
 SOFT_TPM="${COREWAF_KIT_SOFT_TPM:-allow}"
-# swtpm comes from Alpine's package, extracted into a self-contained tree the
-# host's systemd runs chrooted (RootDirectory) — no distro packages needed.
-SWTPM_BASE_IMAGE="alpine:3.20"
+# The kit's one public image, network-loader (Alpine), at the version the
+# compose file runs: the installer's helper containers use it, so a fresh kit
+# pulls no other image. swtpm is its Alpine package, installed into a copy of
+# that image and extracted as a self-contained tree the host's systemd runs
+# chrooted (RootDirectory) — no distro packages needed.
+KIT_IMAGE="$(grep -m1 -oE 'ghcr\.io/ext-corero/waf/network-loader:[^[:space:]"]+' "${KIT_ROOT}/compose.yml")"
+[ -n "${KIT_IMAGE}" ] || { echo "ERROR: no network-loader image in ${KIT_ROOT}/compose.yml" >&2; exit 1; }
 DO_UP=1
 for arg in "$@"; do
     case "$arg" in
@@ -68,7 +72,7 @@ install_soft_tpm() {
     echo tpm_vtpm_proxy | as_root tee /etc/modules-load.d/corewaf-swtpm.conf >/dev/null
     if [ ! -x /opt/swtpm/usr/bin/swtpm ]; then
         local c="corewaf-swtpm-build-$$"
-        as_root docker create --name "$c" "${SWTPM_BASE_IMAGE}" sh -c 'apk add --no-cache swtpm >/dev/null' >/dev/null
+        as_root docker create --name "$c" --entrypoint sh "${KIT_IMAGE}" -c 'apk add --no-cache swtpm >/dev/null' >/dev/null
         as_root docker start -a "$c" || { as_root docker rm -f "$c" >/dev/null; fail "could not build the swtpm tree"; }
         as_root mkdir -p /opt/swtpm
         as_root docker export "$c" | as_root tar -x -C /opt/swtpm
@@ -146,7 +150,7 @@ PIN="$(read_kit "${KIT_DIR}/tunnel.env" NL_PKCS11_PIN)"
 if [ -z "${PIN}" ]; then
     # (inspect first: `docker run -v` would CREATE a missing volume)
     if as_root docker volume inspect tunnel_state >/dev/null 2>&1 \
-       && as_root docker run --rm -v tunnel_state:/t:ro "${SWTPM_BASE_IMAGE}" test -d /t/pkcs11-store 2>/dev/null; then
+       && as_root docker run --rm -v tunnel_state:/t:ro --entrypoint test "${KIT_IMAGE}" -d /t/pkcs11-store 2>/dev/null; then
         PIN="0000"; note "Existing PKCS#11 store (kit v2): keeping its PIN."
     else
         PIN="$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"
@@ -204,7 +208,7 @@ done
 [ "${status}" = healthy ] || { as_root docker compose logs --tail=40 tunnel >&2; fail "the tunnel did not become healthy within 120s"; }
 # The relay's address, from the bootstrap the tunnel just wrote.
 if [ -z "${REF_OVERRIDE}" ]; then
-    RELAY="$(as_root docker run --rm -v tunnel_state:/t:ro "${SWTPM_BASE_IMAGE}" sh -c 'grep -E "^kit_registry=" /t/bootstrap | cut -d= -f2-' 2>/dev/null || true)"
+    RELAY="$(as_root docker run --rm -v tunnel_state:/t:ro --entrypoint sh "${KIT_IMAGE}" -c 'grep -E "^kit_registry=" /t/bootstrap | cut -d= -f2-' 2>/dev/null || true)"
     [ -n "${RELAY}" ] || fail "the gateway gave no registry relay address (kit_registry): it needs tunnel-gateway >= 0.0.36 and this kit network-loader >= 0.1.23"
     write_compose_env "${RELAY}/${KIT_BUNDLE}"
     note "Kit bundle: ${RELAY}/${KIT_BUNDLE} (through the gateway's registry relay)."
