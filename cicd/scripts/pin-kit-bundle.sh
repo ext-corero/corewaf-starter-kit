@@ -81,10 +81,14 @@ nl_tag=$(grep -m1 -oE 'waf/network-loader:[0-9][^[:space:]"}]*' "$COMPOSE" | sed
 jq --arg t "network-loader:$nl_tag" '.service.variables.KIT_NETWORK_LOADER = $t' "$SVC" > "$SVC.tmp" && mv "$SVC.tmp" "$SVC"
 echo "pin-kit-bundle ($FACE): KIT_NETWORK_LOADER = network-loader:$nl_tag"
 
-if [ -n "$RECORD" ]; then
-    nl=$(jq -c '.network_loader' "$MAP")
-    nld=$(amd64 "$(source_ref "$nl" network-loader "$nl_tag")")
-    jq -n --arg face "$FACE" --argjson images "$images" --argjson digests "$digests" --arg nls "$(jq -r .slot <<<"$nl")" --arg nld "$nld" --arg nlt "$nl_tag" \
-        '{face: $face, network_loader: ("network-loader:" + $nlt), spec: {images: $images, imageDigests: ($digests | .[$nls] = $nld)}}' > "$RECORD"
-    echo "pin-kit-bundle ($FACE): draft record -> $RECORD"
-fi
+# The draft record travels IN the bundle (kit-record.json): a site's publish
+# reads it from the site's own registry, checks every digest there, and adds
+# the site's bundle digest — the record that site approves.
+nl=$(jq -c '.network_loader' "$MAP")
+nld=$(amd64 "$(source_ref "$nl" network-loader "$nl_tag")")
+[[ "$nld" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "pin-kit-bundle: no linux/amd64 digest for network-loader:$nl_tag" >&2; exit 1; }
+jq -n --arg face "$FACE" --argjson images "$images" --argjson digests "$digests" --arg nls "$(jq -r .slot <<<"$nl")" --arg nld "$nld" --arg nlt "$nl_tag" \
+    '{face: $face, network_loader: ("network-loader:" + $nlt), spec: {images: $images, imageDigests: ($digests | .[$nls] = $nld)}}' > "$OUT/kit-record.json"
+jq '.service.files += ["kit-record.json"] | .service.files |= unique' "$SVC" > "$SVC.tmp" && mv "$SVC.tmp" "$SVC"
+echo "pin-kit-bundle ($FACE): kit-record.json (draft ApprovedKitVersion spec) in the bundle"
+if [ -n "$RECORD" ]; then cp "$OUT/kit-record.json" "$RECORD"; echo "pin-kit-bundle ($FACE): draft record -> $RECORD"; fi
