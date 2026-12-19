@@ -206,7 +206,13 @@ services:
   tunnel:
     image: ghcr.io/ext-corero/waf/network-loader:0.1.23
     container_name: corewaf-tunnel
-    command: ["tunnel"]
+    # Kit-local state lives outside the repo in /etc/corewaf-kit (written by
+    # scripts/install.sh): the operator CA bundle (optional, first contact),
+    # and tunnel.env with the PKCS#11 PIN + store the TPM-bound identity uses.
+    command: ["tunnel", "--ca-bundle=/etc/corewaf-kit/operator-ca.crt"]
+    env_file:
+      - path: /etc/corewaf-kit/tunnel.env
+        required: true
     restart: unless-stopped
     cap_add:
       - NET_ADMIN
@@ -228,7 +234,9 @@ services:
       - /dev/tpmrm0:/dev/tpmrm0
       - /dev/tpm0:/dev/tpm0
     volumes:
-      - ${MOUNT_DIR:-${PWD}}:/workspace            # config.ini + network.json + kit-version.json
+      - ${MOUNT_DIR:-${PWD}}:/workspace            # network.json + kit-version.json
+      - /etc/corewaf-kit/config.ini:/workspace/config.ini:ro   # kit-local: the enrollment token
+      - /etc/corewaf-kit:/etc/corewaf-kit:ro       # kit-local: operator CA bundle
       - tunnel_state:/var/lib/tunnel               # keypair + package.json + mtls + ztk
       - /lib/modules:/lib/modules:ro               # WG kernel module access
     healthcheck:
