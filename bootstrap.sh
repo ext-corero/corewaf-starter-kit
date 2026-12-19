@@ -19,7 +19,9 @@
 #                      Alias: COREWAF_TOKEN. Either works.
 #
 # Optional environment overrides:
-#   COREWAF_REPO       Git URL of the kit (default: github.com/ext-corero/corewaf-starter-kit)
+#   COREWAF_REPO       Git URL of the kit (default: github.com/ext-corero/corewaf-starter-kit).
+#                      The face it names (GitHub or gitlab.com) is where the kit
+#                      also pulls network-loader from.
 #   COREWAF_REF        Branch/tag (default: main)
 #   COREWAF_DIR        Where to clone (default: ./corewaf-starter-kit)
 #   INSTANCE_COMMENT   Free-form instance label (alias: COREWAF_INSTANCE_COMMENT)

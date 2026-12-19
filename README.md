@@ -24,6 +24,22 @@ TOKEN=v1.eyJ... KIT_BUNDLE=kit-bundle:<version>@sha256:<digest> \
   bash <(curl -fsSL https://raw.githubusercontent.com/ext-corero/corewaf-starter-kit/main/bootstrap.sh)
 ```
 
+From gitlab.com (a site whose images are built there), name that face's copy;
+the kit then pulls network-loader from that project's registry:
+
+```bash
+COREWAF_REPO=https://gitlab.com/tierpoint/iso/corewaf/waf/corewaf-starter-kit.git \
+TOKEN=v1.eyJ... KIT_BUNDLE=kit-bundle:<version>@sha256:<digest> \
+  bash <(curl -fsSL https://gitlab.com/tierpoint/iso/corewaf/waf/corewaf-starter-kit/-/raw/main/bootstrap.sh)
+```
+
+**Each face is self-contained.** Before its tunnel is up a kit fetches only
+this repo and one public image, network-loader, from the face it was cloned
+from (GHCR, or the gitlab.com project's registry). Each face's bundle CI pins
+the digests of the images that face built (`cicd/scripts/pin-kit-bundle.sh`),
+so `KIT_BUNDLE` and the site's ApprovedKitVersion are that site's: take both
+from the site (its publish prints them).
+
 The installer (`v3/scripts/install.sh`, `--help` for every option) prepares the
 host, then starts the kit:
 
