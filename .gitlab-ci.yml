@@ -46,7 +46,7 @@ kit-bundle-version:
       fi
     # This face's digests (the workspace registry's builds; upstream images at
     # their public source), pinned into the copy of the bundle that is packaged.
-    - export SKOPEO_AUTHFILE="$(mktemp)"
+    - export SKOPEO_AUTHFILE="$(mktemp -d)/auth.json"   # skopeo refuses an empty file
     - printf '%s' "${COREWAF_REGISTRY_PASSWORD}" | skopeo login --authfile "${SKOPEO_AUTHFILE}" -u "${COREWAF_REGISTRY_USER}" --password-stdin "${REGISTRY%%/*}" >/dev/null
     - bash cicd/scripts/pin-kit-bundle.sh "${BUNDLE_DIR}" builds/bundle builds/kit-record.json
     - rm -f "${SKOPEO_AUTHFILE}"
@@ -89,7 +89,7 @@ kit-network-loader:
   script:
     - TAG=$(grep -m1 -oE 'waf/network-loader:[0-9][^[:space:]"}]*' v3/compose.yml | sed 's/.*://')
     - test -n "${TAG}"
-    - A="$(mktemp)"
+    - A="$(mktemp -d)/auth.json"
     - printf '%s' "${COREWAF_REGISTRY_PASSWORD}" | skopeo login --authfile "$A" -u "${COREWAF_REGISTRY_USER}" --password-stdin "${REGISTRY%%/*}" >/dev/null
     - printf '%s' "${CI_JOB_TOKEN}" | skopeo login --authfile "$A" -u "${CI_REGISTRY_USER}" --password-stdin "${CI_REGISTRY}" >/dev/null
     - skopeo copy -q --all --authfile "$A" "docker://${REGISTRY}/corewaf/network-loader:${TAG}" "docker://${CI_REGISTRY_IMAGE}/network-loader:${TAG}"
