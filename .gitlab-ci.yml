@@ -92,7 +92,8 @@ kit-network-loader:
     - A="$(mktemp -d)/auth.json"
     - printf '%s' "${COREWAF_REGISTRY_PASSWORD}" | skopeo login --authfile "$A" -u "${COREWAF_REGISTRY_USER}" --password-stdin "${REGISTRY%%/*}" >/dev/null
     - printf '%s' "${CI_JOB_TOKEN}" | skopeo login --authfile "$A" -u "${CI_REGISTRY_USER}" --password-stdin "${CI_REGISTRY}" >/dev/null
-    - skopeo copy -q --all --authfile "$A" "docker://${REGISTRY}/corewaf/network-loader:${TAG}" "docker://${CI_REGISTRY_IMAGE}/network-loader:${TAG}"
+    # --insecure-policy: the build image ships no containers policy.json
+    - skopeo --insecure-policy copy -q --all --authfile "$A" "docker://${REGISTRY}/corewaf/network-loader:${TAG}" "docker://${CI_REGISTRY_IMAGE}/network-loader:${TAG}"
     - rm -f "$A"
     - echo "Copied network-loader:${TAG} to ${CI_REGISTRY_IMAGE}/network-loader:${TAG}"
   rules:
