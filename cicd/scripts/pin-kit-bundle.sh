@@ -12,7 +12,9 @@
 # site's registry after publish (the workspace's kit-approved-version.sh).
 #
 # Face: GitHub Actions -> GHCR (ghcr.io/ext-corero/<github path>); GitLab CI ->
-# ${REGISTRY}/<gitlab path>; KIT_FACE=github|gitlab overrides. Upstream images
+# ${REGISTRY}/<gitlab path>; KIT_FACE=github|gitlab overrides. KIT_GITHUB_BASE
+# reads the GitHub face's images from the ECR twin (the same pushes, so the same
+# digests) where GHCR's private packages are not readable. Upstream images
 # (alloy, valkey) come from their public source on every face.
 # Registry auth: whatever skopeo finds (docker login, or SKOPEO_AUTHFILE).
 set -euo pipefail
@@ -29,7 +31,7 @@ if [ -z "$FACE" ]; then
     if [ -n "${GITLAB_CI:-}" ]; then FACE=gitlab; elif [ -n "${GITHUB_ACTIONS:-}" ]; then FACE=github; fi
 fi
 case "$FACE" in
-    github) BASE="ghcr.io/ext-corero" ;;
+    github) BASE="${KIT_GITHUB_BASE:-ghcr.io/ext-corero}" ;;   # or its ECR twin (same builds, same digests)
     gitlab) BASE="${REGISTRY:?set REGISTRY to the registry of this CI face}" ;;
     *) echo "pin-kit-bundle: unknown CI face (set KIT_FACE=github|gitlab)" >&2; exit 1 ;;
 esac

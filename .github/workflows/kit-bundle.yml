@@ -88,7 +88,10 @@ jobs:
       # the site's registry after publish.
       - name: Pin this face's digests
         run: |
-          bash cicd/scripts/pin-kit-bundle.sh "${BUNDLE_DIR}" builds/bundle builds/kit-record.json
+          # this repo's token cannot read the private GHCR packages: read the
+          # ECR twin (the same pushes, the same digests)
+          KIT_GITHUB_BASE="${{ vars.ECR_REGISTRY }}/${{ vars.ECR_PREFIX }}/ext-corero" \
+            bash cicd/scripts/pin-kit-bundle.sh "${BUNDLE_DIR}" builds/bundle builds/kit-record.json
           echo "BUNDLE_DIR=builds/bundle" >> "$GITHUB_ENV"
 
       - name: Keep the draft record
