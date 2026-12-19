@@ -2,7 +2,7 @@
   "version": "0.0.6",
   "service": {
     "name": "corewaf-bridge",
-    "description": "Phase 2 bridge stack — caddy-internal (docker-label proxy + ACME), caddy-bridge (operator action listener), alloy (telemetry), valkey (state). Launched by `orchestrator run` from the foundation tier (waf/corewaf-starter-kit/compose.yml's `orchestrator` service) once `tunnel` is healthy. `run` applies the docker.volumes declarations before docker-compose-up; the `compose` verbs are operational-only primitives (post orchestrator commit 6a0d7fc).",
+    "description": "Kit v3 bundle: the attested bridge stack and the WAF — caddy-waf + valkey (one unit), caddy-internal, caddy-bridge, alloy — images through the gateway registry relay by digest. Started by the kit's orchestrator `run` once the tunnel is healthy.",
     "sources": {
       "ghcr.io/ext-corero/waf/caddy-bridge": "0.0.22",
       "ghcr.io/ext-corero/services/core/caddy-docker-proxy": "1.0.11",

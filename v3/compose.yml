@@ -272,9 +272,9 @@ services:
   # KIT_BUNDLE_DIR must be that directory (`docker volume inspect -f
   # '{{.Mountpoint}}' kit_bundle`); the default fits Docker's default root.
   #
-  # Registry credentials (phase 1, until the gateway's registry relay):
-  # COREWAF_REGISTRY / _USERNAME / _PASSWORD from the environment or .env;
-  # the orchestrator uses them for the bundle and the images.
+  # No registry credentials: the bundle and every image come through the
+  # gateway's registry relay (plain HTTP inside WireGuard), by digest.
+  # KIT_BUNDLE_REF = <kit_registry>/<bundle>@<digest>, written by the installer.
   orchestrator:
     image: ${ORCHESTRATOR_IMAGE:-ghcr.io/ext-corero/waf/orchestrator:0.1.33}
     # Inside the tunnel's network namespace: the registry relay is the
@@ -289,15 +289,13 @@ services:
       # /etc/bootstrap: the overlay identity stays independent of the
       # underlay the tunnel renders.
       LOCALFILE_SECRETS_DIR: /var/lib/tunnel
-      COREWAF_REGISTRY: ${COREWAF_REGISTRY:-}
-      COREWAF_REGISTRY_USERNAME: ${COREWAF_REGISTRY_USERNAME:-}
-      COREWAF_REGISTRY_PASSWORD: ${COREWAF_REGISTRY_PASSWORD:-}
     command:
       - run
       - --artifact-ref=${KIT_BUNDLE_REF:?set KIT_BUNDLE_REF to the bridge-stack bundle (see .env.example)}
       - --bootstrap=/var/lib/tunnel/bootstrap
       - --service-dir=${KIT_BUNDLE_DIR:-/var/lib/docker/volumes/kit_bundle/_data}
       - --bundle-volume=kit_bundle
+      - --artifact-plain-http
       # Images come through the gateway's registry relay, by digest, plain
       # HTTP inside WireGuard; the daemon never contacts a registry.
       - --image-pull=oci

@@ -24,7 +24,7 @@
 #   COREWAF_DIR        Where to clone (default: ./corewaf-starter-kit)
 #   INSTANCE_COMMENT   Free-form instance label (alias: COREWAF_INSTANCE_COMMENT)
 #   NO_UP=1            Don't run `docker compose up` after writing config.ini
-#   KIT_BUNDLE_REF     The kit bundle to run (required for now; see v3/scripts/install.sh)
+#   KIT_BUNDLE         The approved kit bundle, <name>[:<tag>]@sha256:<digest> (see v3/scripts/install.sh)
 #   COREWAF_KIT_SOFT_TPM=deny  Refuse a software TPM when the host has none
 
 set -euo pipefail

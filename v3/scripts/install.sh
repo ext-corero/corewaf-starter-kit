@@ -18,10 +18,13 @@
 #                           for when missing and stdin is a TTY. Kept from an
 #                           earlier install when not given.
 #   INSTANCE_COMMENT        free-form label (alias COREWAF_INSTANCE_COMMENT)
-#   KIT_BUNDLE_REF          the kit bundle (OCI reference) the orchestrator runs
-#   COREWAF_REGISTRY, COREWAF_REGISTRY_USERNAME, COREWAF_REGISTRY_PASSWORD
-#                           registry login for the bundle (interim: until the
-#                           bundle comes through the gateway relay too)
+#   KIT_BUNDLE              the kit bundle the orchestrator runs, as approved
+#                           for this kit: <name>[:<tag>]@sha256:<digest> (e.g.
+#                           kit-bundle:0.1.0@sha256:...). It is pulled through
+#                           the gateway's registry relay, like every image: the
+#                           kit holds no registry credential.
+#   KIT_BUNDLE_REF          development override: a full OCI reference used as
+#                           is instead of <relay>/<KIT_BUNDLE>
 #   COREWAF_OPERATOR_CA     path of an operator CA bundle to install (optional)
 #   COREWAF_KIT_SOFT_TPM    allow (default) | deny: whether a software TPM may
 #                           be installed when the host has no TPM
@@ -159,23 +162,25 @@ if [ -n "${COREWAF_OPERATOR_CA:-}" ]; then
     write_kit operator-ca.crt 0644 < "${COREWAF_OPERATOR_CA}"
 fi
 
-# compose.env — what docker compose reads (linked as the kit's .env).
-KIT_BUNDLE_REF="${KIT_BUNDLE_REF:-$(read_kit "${KIT_DIR}/compose.env" KIT_BUNDLE_REF)}"
-[ -n "${KIT_BUNDLE_REF}" ] || fail "KIT_BUNDLE_REF is not set (the kit bundle to run)"
+# compose.env — what docker compose reads (linked as the kit's .env). The
+# bundle reference needs the gateway relay's address (kit_registry, written by
+# the tunnel into the bootstrap at enroll/reconnect), so it is completed once
+# the tunnel is up; until then a placeholder keeps compose's interpolation happy.
+KIT_BUNDLE="${KIT_BUNDLE:-$(read_kit "${KIT_DIR}/compose.env" KIT_BUNDLE)}"
+REF_OVERRIDE="${KIT_BUNDLE_REF:-}"
+[ -n "${KIT_BUNDLE}${REF_OVERRIDE}" ] || fail "KIT_BUNDLE is not set (the approved kit bundle: <name>[:<tag>]@sha256:<digest>)"
+case "${KIT_BUNDLE}" in ""|*@sha256:*) ;; *) fail "KIT_BUNDLE must be pinned by digest (<name>[:<tag>]@sha256:<digest>)" ;; esac
 COMPOSE_FILES="compose.yml"
 as_root test -f "${KIT_DIR}/compose.override.yml" && COMPOSE_FILES="compose.yml:${KIT_DIR}/compose.override.yml"
-REG="${COREWAF_REGISTRY:-$(read_kit "${KIT_DIR}/compose.env" COREWAF_REGISTRY)}"
-REG_USER="${COREWAF_REGISTRY_USERNAME:-$(read_kit "${KIT_DIR}/compose.env" COREWAF_REGISTRY_USERNAME)}"
-REG_PASS="${COREWAF_REGISTRY_PASSWORD:-$(read_kit "${KIT_DIR}/compose.env" COREWAF_REGISTRY_PASSWORD)}"
-write_kit compose.env 0600 <<EOF
-# Written by the kit v3 installer; docker compose reads it as the kit's .env.
-COMPOSE_FILE=${COMPOSE_FILES}
-MOUNT_DIR=${KIT_ROOT}
-KIT_BUNDLE_REF=${KIT_BUNDLE_REF}
-COREWAF_REGISTRY=${REG}
-COREWAF_REGISTRY_USERNAME=${REG_USER}
-COREWAF_REGISTRY_PASSWORD=${REG_PASS}
-EOF
+write_compose_env() {  # write_compose_env <full bundle reference>
+    printf '%s\n' \
+        "# Written by the kit v3 installer; docker compose reads it as the kit's .env." \
+        "COMPOSE_FILE=${COMPOSE_FILES}" \
+        "MOUNT_DIR=${KIT_ROOT}" \
+        "KIT_BUNDLE=${KIT_BUNDLE}" \
+        "KIT_BUNDLE_REF=$1" | write_kit compose.env 0600
+}
+write_compose_env "${REF_OVERRIDE:-pending-the-gateway-relay-address}"
 ln -sfn "${KIT_DIR}/compose.env" "${KIT_ROOT}/.env"
 note "Wrote config.ini, tunnel.env, compose.env (${KIT_ROOT}/.env -> ${KIT_DIR}/compose.env)."
 
@@ -197,6 +202,13 @@ while [ "$(date +%s)" -lt "${deadline}" ]; do
     sleep 2
 done
 [ "${status}" = healthy ] || { as_root docker compose logs --tail=40 tunnel >&2; fail "the tunnel did not become healthy within 120s"; }
+# The relay's address, from the bootstrap the tunnel just wrote.
+if [ -z "${REF_OVERRIDE}" ]; then
+    RELAY="$(as_root docker run --rm -v tunnel_state:/t:ro "${SWTPM_BASE_IMAGE}" sh -c 'grep -E "^kit_registry=" /t/bootstrap | cut -d= -f2-' 2>/dev/null || true)"
+    [ -n "${RELAY}" ] || fail "the gateway gave no registry relay address (kit_registry): it needs tunnel-gateway >= 0.0.36 and this kit network-loader >= 0.1.23"
+    write_compose_env "${RELAY}/${KIT_BUNDLE}"
+    note "Kit bundle: ${RELAY}/${KIT_BUNDLE} (through the gateway's registry relay)."
+fi
 step "the kit (attested bridge stack + WAF)"
 # --remove-orphans: a kit moving from v2 has its WAF (corewaf-caddy) in this
 # project; in v3 the WAF is part of the attested bundle, which recreates it.
