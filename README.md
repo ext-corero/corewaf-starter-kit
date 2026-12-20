@@ -20,8 +20,7 @@ project `corewaf-starter-kit`, so a host runs one kit at a time.
 ## Install kit v3
 
 ```bash
-TOKEN=v1.eyJ... KIT_BUNDLE=kit-bundle:<version>@sha256:<digest> \
-  bash <(curl -fsSL https://raw.githubusercontent.com/ext-corero/corewaf-starter-kit/main/bootstrap.sh)
+TOKEN=v1.eyJ... bash <(curl -fsSL https://raw.githubusercontent.com/ext-corero/corewaf-starter-kit/main/bootstrap.sh)
 ```
 
 From gitlab.com (a site whose images are built there), name that face's copy;
@@ -29,16 +28,24 @@ the kit then pulls network-loader from that project's registry:
 
 ```bash
 COREWAF_REPO=https://gitlab.com/tierpoint/iso/corewaf/waf/corewaf-starter-kit.git \
-TOKEN=v1.eyJ... KIT_BUNDLE=kit-bundle:<version>@sha256:<digest> \
-  bash <(curl -fsSL https://gitlab.com/tierpoint/iso/corewaf/waf/corewaf-starter-kit/-/raw/main/bootstrap.sh)
+TOKEN=v1.eyJ... bash <(curl -fsSL https://gitlab.com/tierpoint/iso/corewaf/waf/corewaf-starter-kit/-/raw/main/bootstrap.sh)
 ```
 
 **Each face is self-contained.** Before its tunnel is up a kit fetches only
 this repo and one public image, network-loader, from the face it was cloned
 from (GHCR, or the gitlab.com project's registry). Each face's bundle CI pins
 the digests of the images that face built (`cicd/scripts/pin-kit-bundle.sh`),
-so `KIT_BUNDLE` and the site's ApprovedKitVersion are that site's: take both
-from the site (its publish prints them).
+so each site's kit records carry that site's digests.
+
+**Which kit version: the site's reference kit.** The site's CI/CD pins it
+(`versions.json` `images["kit-bundle"]`, an exact version); the token names
+the gateway, and the installer asks it (`GET /api/v1/tunnel/kit-release`,
+authorized by the token) for the reference kit's bundle and network-loader
+digests, and runs both by digest. An enrolled kit also records the reference
+it last heard (`reference_kit_*` in its bootstrap), used when the token has
+expired. Kits never upgrade by themselves: re-running the installer moves a
+kit to the site's current reference. For development, `KIT_BUNDLE` with
+`NETWORK_LOADER_IMAGE` overrides it.
 
 The installer (`v3/scripts/install.sh`, `--help` for every option) prepares the
 host, then starts the kit:
@@ -57,9 +64,8 @@ host, then starts the kit:
 3. **Bring-up:** init, then the tunnel (enroll or reconnect), then the attested
    bridge stack and the WAF.
 
-The kit holds **no registry credential**: the bundle (`KIT_BUNDLE`, the
-approved `<name>[:<tag>]@sha256:<digest>`) and every image come through the
-gateway's registry relay, by digest.
+The kit holds **no registry credential**: the bundle and every image of the
+attested stack come through the gateway's registry relay, by digest.
 
 ## Install kit v2 (legacy)
 

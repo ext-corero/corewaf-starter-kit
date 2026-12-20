@@ -36,7 +36,7 @@ env:
   # The orchestrator that packages the bundle: the one kits run, inside the
   # network-loader image (the bare orchestrator image is a base, never run),
   # from the ECR twin.
-  LOADER: io.corewaf.ghcr/ext-corero/waf/network-loader:0.1.28
+  LOADER: io.corewaf.ghcr/ext-corero/waf/network-loader:0.1.30
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
 
 jobs:

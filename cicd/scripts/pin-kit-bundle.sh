@@ -7,7 +7,7 @@
 # manifest digest (what the kit loads and the gateway relay admits) in this
 # face's registry, and writes a copy of the bundle with <name>:<tag>@<digest>.
 # It also records the network-loader version the kit runs (KIT_NETWORK_LOADER,
-# from v3/compose.yml) and, if asked, drafts this face's ApprovedKitVersion
+# from cicd/kit-images.json) and, if asked, drafts this face's ApprovedKitVersion
 # spec (images + imageDigests). The record a SITE approves is made from that
 # site's registry after publish (the workspace's kit-approved-version.sh).
 #
@@ -75,9 +75,9 @@ for name in $(jq -r '.images | keys[]' "$MAP"); do
     digests=$(jq -c --arg s "$slot" --arg d "$d" '.[$s] = $d' <<<"$digests")
 done
 
-# the network-loader the kit runs (v3/compose.yml), recorded in the bundle
-nl_tag=$(grep -m1 -oE 'waf/network-loader:[0-9][^[:space:]"}]*' "$COMPOSE" | sed 's/.*://')
-[ -n "$nl_tag" ] || { echo "pin-kit-bundle: no network-loader version in $COMPOSE" >&2; exit 1; }
+# the network-loader this kit release runs (cicd/kit-images.json), recorded in the bundle
+nl_tag=$(jq -r '.network_loader.version // empty' "$MAP")
+[ -n "$nl_tag" ] || { echo "pin-kit-bundle: no network_loader.version in $MAP" >&2; exit 1; }
 jq --arg t "network-loader:$nl_tag" '.service.variables.KIT_NETWORK_LOADER = $t' "$SVC" > "$SVC.tmp" && mv "$SVC.tmp" "$SVC"
 echo "pin-kit-bundle ($FACE): KIT_NETWORK_LOADER = network-loader:$nl_tag"
 

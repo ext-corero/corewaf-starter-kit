@@ -62,7 +62,7 @@ kit-bundle-version:
 build-kit-bundle:
   stage: build
   image:
-    name: ${COREWAF_REGISTRY}/corewaf/network-loader:0.1.28
+    name: ${COREWAF_REGISTRY}/corewaf/network-loader:0.1.30
     entrypoint: [""]
   extends: .kit-bundle-rules
   needs: [kit-bundle-version]
@@ -78,7 +78,7 @@ build-kit-bundle:
       fi
 
 # The kit's one public image on this face: network-loader, at the version
-# v3/compose.yml runs, copied byte for byte from the workspace registry into
+# this kit release runs (cicd/kit-images.json), copied byte for byte from the workspace registry into
 # this project's own registry — where a kit installed from this face (a clone
 # of this project) pulls it. This project must be public for that.
 kit-network-loader:
@@ -87,7 +87,7 @@ kit-network-loader:
   before_script:
     - eval "$(devbox shellenv --config /code)"
   script:
-    - TAG=$(grep -m1 -oE 'waf/network-loader:[0-9][^[:space:]"}]*' v3/compose.yml | sed 's/.*://')
+    - TAG=$(jq -r '.network_loader.version // empty' cicd/kit-images.json)
     - test -n "${TAG}"
     - A="$(mktemp -d)/auth.json"
     - printf '%s' "${COREWAF_REGISTRY_PASSWORD}" | skopeo login --authfile "$A" -u "${COREWAF_REGISTRY_USER}" --password-stdin "${REGISTRY%%/*}" >/dev/null
