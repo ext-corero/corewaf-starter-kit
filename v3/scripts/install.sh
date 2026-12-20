@@ -13,17 +13,26 @@
 #      linked as .env);
 #   3. init -> tunnel (enroll / reconnect) -> the attested bridge stack.
 #
+# Which kit: the site's reference kit, which the site's CI/CD pins (kit version
+# management) — never chosen here. The installer asks the gateway named in the
+# token (GET /api/v1/tunnel/kit-release, authorized by the token) and, when
+# that fails (an expired token on a re-run), takes the reference an enrolled
+# kit last heard (reference_kit_* in its bootstrap). It runs both by digest:
+# network-loader from the face this kit was installed from (GHCR, or the
+# gitlab.com project's own registry), the bundle through the gateway's relay.
+# Re-running the installer is how a kit moves to a new reference: kits never
+# upgrade by themselves.
+#
 # Usage: ./scripts/install.sh [--no-up]
 # Env:
 #   TOKEN                   provisioning token (alias COREWAF_TOKEN); prompted
 #                           for when missing and stdin is a TTY. Kept from an
 #                           earlier install when not given.
 #   INSTANCE_COMMENT        free-form label (alias COREWAF_INSTANCE_COMMENT)
-#   KIT_BUNDLE              the kit bundle the orchestrator runs, as approved
-#                           for this kit: <name>[:<tag>]@sha256:<digest> (e.g.
-#                           kit-bundle:0.1.0@sha256:...). It is pulled through
-#                           the gateway's registry relay, like every image: the
-#                           kit holds no registry credential.
+#   KIT_BUNDLE, NETWORK_LOADER_IMAGE
+#                           development override, both together: the bundle
+#                           (<name>[:<tag>]@sha256:<digest>) and the
+#                           network-loader image, instead of the reference kit
 #   KIT_BUNDLE_REF          development override: a full OCI reference used as
 #                           is instead of <relay>/<KIT_BUNDLE>
 #   COREWAF_OPERATOR_CA     path of an operator CA bundle to install (optional)
@@ -38,30 +47,22 @@ KIT_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 KIT_DIR="${COREWAF_KIT_DIR:-/etc/corewaf-kit}"
 TPM_DEVICE="${COREWAF_TPM_DEVICE:-/dev/tpmrm0}"
 SOFT_TPM="${COREWAF_KIT_SOFT_TPM:-allow}"
-# The kit's one public image, network-loader (Alpine), at the version the
-# compose file runs: the installer's helper containers use it, so a fresh kit
-# pulls no other image (the software TPM, when needed, runs from it too).
-#
-# Which registry: the face this kit was installed from. A clone from GitHub
-# pulls it from GHCR; a clone from gitlab.com from that project's own registry
-# (its CI copies network-loader there). NETWORK_LOADER_IMAGE overrides.
-NL_TAG="$(grep -m1 -oE 'waf/network-loader:[0-9][^[:space:]"}]*' "${KIT_ROOT}/compose.yml" | sed 's/.*://')"
-[ -n "${NL_TAG}" ] || { echo "ERROR: no network-loader version in ${KIT_ROOT}/compose.yml" >&2; exit 1; }
+# The kit's one public image, network-loader (Alpine), lives in the face this
+# kit was installed from: a clone from GitHub pulls it from GHCR, a clone from
+# gitlab.com from that project's own registry (its CI copies network-loader
+# there). The version (digest) is the reference kit's, resolved below.
 kit_origin() { git -C "${KIT_ROOT}" remote get-url origin 2>/dev/null || true; }
-if [ -z "${NETWORK_LOADER_IMAGE:-}" ]; then
-    case "$(kit_origin)" in
-        *gitlab.com[:/]*)
-            GL_PATH="$(kit_origin | sed -E 's#^.*gitlab\.com[:/]+##; s#\.git$##' | tr 'A-Z' 'a-z')"
-            NETWORK_LOADER_IMAGE="registry.gitlab.com/${GL_PATH}/network-loader:${NL_TAG}" ;;
-        *)  NETWORK_LOADER_IMAGE="ghcr.io/ext-corero/waf/network-loader:${NL_TAG}" ;;
-    esac
-fi
-KIT_IMAGE="${NETWORK_LOADER_IMAGE}"
+case "$(kit_origin)" in
+    *gitlab.com[:/]*)
+        GL_PATH="$(kit_origin | sed -E 's#^.*gitlab\.com[:/]+##; s#\.git$##' | tr 'A-Z' 'a-z')"
+        NL_REPO="registry.gitlab.com/${GL_PATH}/network-loader" ;;
+    *)  NL_REPO="ghcr.io/ext-corero/waf/network-loader" ;;
+esac
 DO_UP=1
 for arg in "$@"; do
     case "$arg" in
         --no-up) DO_UP=0 ;;
-        -h|--help) sed -n '2,31p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n '2,41p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "unknown argument: $arg" >&2; exit 2 ;;
     esac
 done
@@ -117,6 +118,68 @@ provisioning_token=${PROVISIONING_TOKEN}
 instance_comment=${INSTANCE_COMMENT}
 EOF
 
+if [ -n "${COREWAF_OPERATOR_CA:-}" ]; then
+    [ -f "${COREWAF_OPERATOR_CA}" ] || fail "COREWAF_OPERATOR_CA=${COREWAF_OPERATOR_CA} is not a file"
+    write_kit operator-ca.crt 0644 < "${COREWAF_OPERATOR_CA}"
+fi
+
+# ── the reference kit ─────────────────────────────────────────────────
+step "Kit release (the site's reference kit)"
+# json_field <name> — a string field of the one-line JSON on stdin (no jq).
+json_field() { sed -n 's/.*"'"$1"'"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -1; }
+# token_gateway — the gateway URL the token names (its payload's "gw").
+token_gateway() {
+    local p; p="$(printf '%s' "${PROVISIONING_TOKEN}" | cut -d. -f2 | tr '_-' '/+')"
+    while [ $(( ${#p} % 4 )) -ne 0 ]; do p="${p}="; done
+    printf '%s' "$p" | base64 -d 2>/dev/null | json_field gw
+}
+# http_get <url> — GET with the token as bearer; the operator CA if given,
+# else the system's roots (as network-loader's enroll trusts the gateway).
+http_get() {
+    local ca="${KIT_DIR}/operator-ca.crt" tmp="" rc=0
+    if as_root test -s "$ca"; then tmp="$(mktemp)"; as_root cat "$ca" > "$tmp"; fi
+    if command -v curl >/dev/null 2>&1; then
+        curl -fsS --max-time 30 ${tmp:+--cacert "$tmp"} -H "Authorization: Bearer ${PROVISIONING_TOKEN}" "$1" || rc=$?
+    elif command -v wget >/dev/null 2>&1; then
+        wget -q -T 30 -O - ${tmp:+--ca-certificate="$tmp"} --header "Authorization: Bearer ${PROVISIONING_TOKEN}" "$1" || rc=$?
+    else
+        rc=127
+    fi
+    rm -f "$tmp"; return $rc
+}
+# bootstrap_key <key> — a key of an enrolled kit's bootstrap (tunnel_state).
+bootstrap_key() {
+    as_root docker volume inspect tunnel_state >/dev/null 2>&1 || return 0
+    as_root sh -c 'f="$(docker volume inspect -f "{{.Mountpoint}}" tunnel_state)/bootstrap"; [ -f "$f" ] && grep -E "^$1=" "$f" | head -1 | cut -d= -f2-' _ "$1" 2>/dev/null || true
+}
+REL_VERSION=""; REL_BUNDLE=""; REL_NL=""
+if [ -n "${KIT_BUNDLE:-}${NETWORK_LOADER_IMAGE:-}" ]; then
+    [ -n "${KIT_BUNDLE:-}" ] && [ -n "${NETWORK_LOADER_IMAGE:-}" ] \
+        || fail "the development override needs both KIT_BUNDLE and NETWORK_LOADER_IMAGE"
+    note "Development override: ${KIT_BUNDLE} with ${NETWORK_LOADER_IMAGE} (not the site's reference kit)."
+else
+    GW="$(token_gateway)"
+    [ -n "${GW}" ] || fail "the token names no gateway (gw)"
+    if ANSWER="$(http_get "${GW%/}/api/v1/tunnel/kit-release" 2>/dev/null)"; then
+        REL_VERSION="$(printf '%s' "${ANSWER}" | json_field version)"
+        REL_BUNDLE="$(printf '%s' "${ANSWER}" | json_field bundle)"
+        REL_NL="$(printf '%s' "${ANSWER}" | json_field networkLoader)"
+        note "The gateway (${GW}) names the site's reference kit: ${REL_VERSION:-?}."
+    else
+        REL_VERSION="$(bootstrap_key reference_kit_version)"
+        REL_BUNDLE="$(bootstrap_key reference_kit_bundle)"
+        REL_NL="$(bootstrap_key reference_kit_network_loader)"
+        [ -z "${REL_VERSION}" ] || note "The gateway did not answer (an expired token?); the reference kit this kit last heard: ${REL_VERSION}."
+    fi
+    [ -n "${REL_VERSION}" ] && [ -n "${REL_BUNDLE}" ] && [ -n "${REL_NL}" ] \
+        || fail "no reference kit: the gateway at ${GW} did not name one (it needs tunnel-gateway >= 0.0.37 and a site whose CI/CD pins kit-bundle), and this kit has none recorded"
+    case "${REL_BUNDLE}${REL_NL}" in sha256:*sha256:*) ;; *) fail "the reference kit is not pinned by digest" ;; esac
+    KIT_BUNDLE="kit-bundle:${REL_VERSION}@${REL_BUNDLE}"
+    NETWORK_LOADER_IMAGE="${NL_REPO}@${REL_NL}"
+fi
+KIT_IMAGE="${NETWORK_LOADER_IMAGE}"
+note "Kit bundle ${KIT_BUNDLE}; network-loader ${NETWORK_LOADER_IMAGE}."
+
 # tunnel.env — the PKCS#11 PIN of the TPM-bound identity. Kept once set: a
 # new PIN would lock the kit out of its own key. A kit moving from v2 whose
 # store already exists keeps v2's PIN.
@@ -135,19 +198,12 @@ NL_PKCS11_PIN=${PIN}
 TPM2_PKCS11_STORE=/var/lib/tunnel/pkcs11-store
 EOF
 
-if [ -n "${COREWAF_OPERATOR_CA:-}" ]; then
-    [ -f "${COREWAF_OPERATOR_CA}" ] || fail "COREWAF_OPERATOR_CA=${COREWAF_OPERATOR_CA} is not a file"
-    write_kit operator-ca.crt 0644 < "${COREWAF_OPERATOR_CA}"
-fi
-
 # compose.env — what docker compose reads (linked as the kit's .env). The
 # bundle reference needs the gateway relay's address (kit_registry, written by
 # the tunnel into the bootstrap at enroll/reconnect), so it is completed once
 # the tunnel is up; until then a placeholder keeps compose's interpolation happy.
-KIT_BUNDLE="${KIT_BUNDLE:-$(read_kit "${KIT_DIR}/compose.env" KIT_BUNDLE)}"
 REF_OVERRIDE="${KIT_BUNDLE_REF:-}"
-[ -n "${KIT_BUNDLE}${REF_OVERRIDE}" ] || fail "KIT_BUNDLE is not set (the approved kit bundle: <name>[:<tag>]@sha256:<digest>)"
-case "${KIT_BUNDLE}" in ""|*@sha256:*) ;; *) fail "KIT_BUNDLE must be pinned by digest (<name>[:<tag>]@sha256:<digest>)" ;; esac
+case "${KIT_BUNDLE}" in *@sha256:*) ;; *) fail "KIT_BUNDLE must be pinned by digest (<name>[:<tag>]@sha256:<digest>)" ;; esac
 COMPOSE_FILES="compose.yml:compose.tpm-${TPM_MODE}.yml"
 as_root test -f "${KIT_DIR}/compose.override.yml" && COMPOSE_FILES="${COMPOSE_FILES}:${KIT_DIR}/compose.override.yml"
 write_compose_env() {  # write_compose_env <full bundle reference>

@@ -8,7 +8,7 @@
 # never remove it, or the kit must be enrolled again.
 services:
   swtpm:
-    image: ${NETWORK_LOADER_IMAGE:-ghcr.io/ext-corero/waf/network-loader:0.1.28}
+    image: ${NETWORK_LOADER_IMAGE:?set by the installer (compose.env): the site reference kit network-loader, by digest}
     container_name: corewaf-swtpm
     network_mode: "service:netns"
     entrypoint: ["swtpm"]

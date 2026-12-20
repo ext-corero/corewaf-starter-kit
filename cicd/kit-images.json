@@ -1,5 +1,5 @@
 {
-  "_comment": "Kit v3 images: the bundle variable that names each, its slot in an ApprovedKitVersion, and where each CI face reads it to pin its digest (pin-kit-bundle.sh). github = GHCR path under ghcr.io/ext-corero; gitlab = path under that face's REGISTRY; upstream = the same public source on every face.",
+  "_comment": "Kit v3 images: the bundle variable that names each, its slot in an ApprovedKitVersion, and where each CI face reads it to pin its digest (pin-kit-bundle.sh). github = GHCR path under ghcr.io/ext-corero; gitlab = path under that face's REGISTRY; upstream = the same public source on every face. network_loader.version is the network-loader this kit release runs (its digest goes into the record; the installer runs it by digest).",
   "images": {
     "waf-caddy-bridge":   { "variable": "CADDY_BRIDGE_IMAGE",   "slot": "bridgeRuntime", "github": "waf/caddy-bridge",                 "gitlab": "corewaf/waf-caddy-bridge" },
     "caddy-waf":          { "variable": "CADDY_WAF_IMAGE",      "slot": "caddyWaf",      "github": "waf/caddy-waf",                    "gitlab": "corewaf/caddy-waf" },
@@ -7,5 +7,5 @@
     "alloy":              { "variable": "ALLOY_IMAGE",          "slot": "alloy",         "upstream": "docker.io/grafana/alloy" },
     "valkey":             { "variable": "VALKEY_IMAGE",         "slot": "valkey",        "upstream": "docker.io/valkey/valkey" }
   },
-  "network_loader": { "slot": "networkLoader", "github": "waf/network-loader", "gitlab": "corewaf/network-loader" }
+  "network_loader": { "version": "0.1.30", "slot": "networkLoader", "github": "waf/network-loader", "gitlab": "corewaf/network-loader" }
 }
