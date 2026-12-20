@@ -50,9 +50,11 @@ docker compose version >/dev/null 2>&1 || fail "docker compose plugin (v2) is re
 if [ -d "${TARGET_DIR}/.git" ]; then
     note "Refreshing existing clone at ${TARGET_DIR} (ref=${REPO_REF})"
     cd "${TARGET_DIR}"
+    # The clone may come from another ref (a single-branch clone knows only
+    # its own) or another face: follow the given repo and ref exactly.
+    git remote set-url origin "${REPO_URL}"
     git fetch --quiet origin "${REPO_REF}"
-    git checkout --quiet "${REPO_REF}"
-    git pull --quiet --ff-only origin "${REPO_REF}"
+    git checkout --quiet --detach FETCH_HEAD
     cd - >/dev/null
 elif [ -e "${TARGET_DIR}" ]; then
     fail "${TARGET_DIR} exists but isn't a git checkout. Move it aside or set COREWAF_DIR."
