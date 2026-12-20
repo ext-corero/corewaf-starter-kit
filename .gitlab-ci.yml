@@ -62,7 +62,7 @@ kit-bundle-version:
 build-kit-bundle:
   stage: build
   image:
-    name: ${COREWAF_REGISTRY}/corewaf/network-loader:0.1.26
+    name: ${COREWAF_REGISTRY}/corewaf/network-loader:0.1.27
     entrypoint: [""]
   extends: .kit-bundle-rules
   needs: [kit-bundle-version]

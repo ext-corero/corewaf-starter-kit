@@ -119,7 +119,7 @@ services:
   # deterministic UUIDv5 instance name) for the tunnel container to
   # read on the next boot.
   init:
-    image: ${NETWORK_LOADER_IMAGE:-ghcr.io/ext-corero/waf/network-loader:0.1.26}
+    image: ${NETWORK_LOADER_IMAGE:-ghcr.io/ext-corero/waf/network-loader:0.1.27}
     container_name: corewaf-init
     command: ["init", "--output", "/var/lib/tunnel/discovery.json"]
     # init is the ONLY container in the kit that runs privileged
@@ -183,7 +183,7 @@ services:
   # Runs from the network-loader image (Alpine, has tail): the kit's one
   # public image, so a fresh kit pulls nothing else before its tunnel is up.
   netns:
-    image: ${NETWORK_LOADER_IMAGE:-ghcr.io/ext-corero/waf/network-loader:0.1.26}
+    image: ${NETWORK_LOADER_IMAGE:-ghcr.io/ext-corero/waf/network-loader:0.1.27}
     pull_policy: missing
     container_name: corewaf-netns
     entrypoint: ["tail"]
@@ -207,7 +207,7 @@ services:
     logging: *x-default-logging
 
   tunnel:
-    image: ${NETWORK_LOADER_IMAGE:-ghcr.io/ext-corero/waf/network-loader:0.1.26}
+    image: ${NETWORK_LOADER_IMAGE:-ghcr.io/ext-corero/waf/network-loader:0.1.27}
     container_name: corewaf-tunnel
     # Kit-local state lives outside the repo in /etc/corewaf-kit (written by
     # scripts/install.sh): the operator CA bundle (optional, first contact),
@@ -279,7 +279,7 @@ services:
   # current orchestrator, binary at /usr/local/bin/orchestrator): the bare
   # orchestrator image is a base only, never run on a kit.
   orchestrator:
-    image: ${NETWORK_LOADER_IMAGE:-ghcr.io/ext-corero/waf/network-loader:0.1.26}
+    image: ${NETWORK_LOADER_IMAGE:-ghcr.io/ext-corero/waf/network-loader:0.1.27}
     # Inside the tunnel's network namespace: the registry relay is the
     # gateway's wg0 address (registryURL), reachable only through WireGuard.
     network_mode: "service:netns"
@@ -303,6 +303,11 @@ services:
       # HTTP inside WireGuard; the daemon never contacts a registry.
       - --image-pull=oci
       - --image-plain-http
+      # The bootstrap is the tunnel's: written once it has enrolled or
+      # reconnected. Until then the run fails at once, and restart: on-failure
+      # re-runs it (network-loader #13: a kit booting while its gateway is
+      # unreachable no longer strands its bundle).
+      - --require-bootstrap
     volumes:
       # The named mount makes Compose create kit_bundle before the
       # same-path bind of its host directory below is resolved.
@@ -310,10 +315,14 @@ services:
       - ${KIT_BUNDLE_DIR:-/var/lib/docker/volumes/kit_bundle/_data}:${KIT_BUNDLE_DIR:-/var/lib/docker/volumes/kit_bundle/_data}
       - tunnel_state:/var/lib/tunnel:ro
       - /var/run/docker.sock:/var/run/docker.sock
+    # Started as soon as the tunnel container is (not "healthy": compose
+    # evaluates that once, at up, and a kit whose gateway was unreachable then
+    # never started its bundle). Docker re-runs a failed run with backoff until
+    # one succeeds (exit 0), then leaves it alone.
     depends_on:
       tunnel:
-        condition: service_healthy
-    restart: "no"
+        condition: service_started
+    restart: on-failure
     logging: *x-default-logging
 
   # ------------------------------------------------------------------

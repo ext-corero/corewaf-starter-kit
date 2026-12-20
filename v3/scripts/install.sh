@@ -192,18 +192,20 @@ step "the kit (attested bridge stack + WAF)"
 # --remove-orphans: a kit moving from v2 has its WAF (corewaf-caddy) in this
 # project; in v3 the WAF is part of the attested bundle, which recreates it.
 uuid_known() { as_root docker run --rm -v tunnel_state:/t:ro --entrypoint test "${KIT_IMAGE}" -s /t/caddy-instance-uuid 2>/dev/null; }
-# wait_bundle — the orchestrator runs the bundle and exits: 0 when the stack is
-# up, anything else is a failure. Waits up to 20 minutes (image pulls through
-# the relay on a slow link).
+# wait_bundle — the orchestrator runs the bundle and exits 0 once the stack is
+# up. A failed run (e.g. the tunnel has not written its bootstrap yet) is
+# re-run by Docker (restart: on-failure); wait through those for up to 20
+# minutes (image pulls through the relay on a slow link), then fail.
 wait_bundle() {
-    local i=0 s
+    local i=0 s n=0 shown=0
     while :; do
-        s="$(as_root docker inspect -f '{{.State.Status}}:{{.State.ExitCode}}' corewaf-orchestrator 2>/dev/null || true)"
-        case "$s" in
-            exited:0) return 0 ;;
-            exited:*) fail "the kit bundle did not start (corewaf-orchestrator exit ${s#exited:}): cd '${KIT_ROOT}' && sudo docker compose logs orchestrator" ;;
-        esac
-        i=$((i+1)); [ $i -ge 240 ] && fail "the kit bundle has not started after 20 minutes: cd '${KIT_ROOT}' && sudo docker compose logs orchestrator"
+        s="$(as_root docker inspect -f '{{.State.Status}}:{{.State.ExitCode}}:{{.RestartCount}}' corewaf-orchestrator 2>/dev/null || true)"
+        case "$s" in exited:0:*) return 0 ;; esac
+        n="${s##*:}"
+        if [ "${n:-0}" -gt 0 ] && [ "$shown" = 0 ]; then
+            note "The bundle run is being retried (the tunnel may still be enrolling / reaching its gateway) ..."; shown=1
+        fi
+        i=$((i+1)); [ $i -ge 240 ] && fail "the kit bundle has not started after 20 minutes (${n:-0} retries): cd '${KIT_ROOT}' && sudo docker compose logs orchestrator"
         sleep 5
     done
 }
