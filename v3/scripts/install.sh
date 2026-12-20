@@ -192,8 +192,24 @@ step "the kit (attested bridge stack + WAF)"
 # --remove-orphans: a kit moving from v2 has its WAF (corewaf-caddy) in this
 # project; in v3 the WAF is part of the attested bundle, which recreates it.
 uuid_known() { as_root docker run --rm -v tunnel_state:/t:ro --entrypoint test "${KIT_IMAGE}" -s /t/caddy-instance-uuid 2>/dev/null; }
+# wait_bundle — the orchestrator runs the bundle and exits: 0 when the stack is
+# up, anything else is a failure. Waits up to 20 minutes (image pulls through
+# the relay on a slow link).
+wait_bundle() {
+    local i=0 s
+    while :; do
+        s="$(as_root docker inspect -f '{{.State.Status}}:{{.State.ExitCode}}' corewaf-orchestrator 2>/dev/null || true)"
+        case "$s" in
+            exited:0) return 0 ;;
+            exited:*) fail "the kit bundle did not start (corewaf-orchestrator exit ${s#exited:}): cd '${KIT_ROOT}' && sudo docker compose logs orchestrator" ;;
+        esac
+        i=$((i+1)); [ $i -ge 240 ] && fail "the kit bundle has not started after 20 minutes: cd '${KIT_ROOT}' && sudo docker compose logs orchestrator"
+        sleep 5
+    done
+}
 FIRST_RUN=1; uuid_known && FIRST_RUN=0
 as_root docker compose up -d --remove-orphans
+wait_bundle
 # First install: the platform names the kit's overlay site after the instance
 # UUID the bridge learns when it registers, so the stack's first run renders
 # a placeholder site. Once the UUID is there, run the bundle once more so the
@@ -201,15 +217,11 @@ as_root docker compose up -d --remove-orphans
 # without that the platform cannot deliver policy to the kit.
 if [ "${FIRST_RUN}" = 1 ]; then
     note "First install: waiting for the bridge to register (instance UUID) ..."
-    # the orchestrator exits 0 once the bundle runs; any other exit is a failure
-    orch_failed() { case "$(as_root docker inspect -f '{{.State.Status}}:{{.State.ExitCode}}' corewaf-orchestrator 2>/dev/null)" in exited:0|running:*|"") return 1 ;; exited:*) return 0 ;; *) return 1 ;; esac; }
-    i=0; until uuid_known; do
-        orch_failed && fail "the kit bundle did not start (corewaf-orchestrator failed): cd '${KIT_ROOT}' && sudo docker compose logs orchestrator"
-        i=$((i+1)); [ $i -ge 120 ] && break; sleep 5
-    done
+    i=0; until uuid_known; do i=$((i+1)); [ $i -ge 120 ] && break; sleep 5; done
     if uuid_known; then
         as_root docker compose restart orchestrator >/dev/null
-        note "Registered; the bundle runs again with the kit's overlay identity."
+        wait_bundle
+        note "Registered; the bundle ran again with the kit's overlay identity."
     else
         note "WARNING: the bridge has not registered after 10 minutes; once it has, run: cd '${KIT_ROOT}' && sudo docker compose restart orchestrator"
     fi
