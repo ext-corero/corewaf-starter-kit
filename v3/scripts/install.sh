@@ -2,10 +2,11 @@
 # CoreWAF Starter Kit v3 — installer.
 #
 # Prepares the host and starts the kit:
-#   1. a TPM at /dev/tpmrm0 — the kit's identity is TPM-bound. Hardware, a VM's
-#      vTPM (e.g. AWS NitroTPM) or, where neither exists and it is allowed, a
-#      software TPM run by the HOST (swtpm + the kernel's vTPM proxy, a systemd
-#      unit ordered before Docker), so the kit always sees a "hardware" TPM;
+#   1. a TPM — the kit's identity is TPM-bound. The host's TPM at /dev/tpmrm0
+#      (hardware, or a VM's vTPM such as AWS NitroTPM: compose.tpm-device.yml)
+#      or, where there is none and it is allowed, a software TPM (swtpm) in a
+#      container of the kit, reached over TCP (compose.tpm-soft.yml): no kernel
+#      module or host service, so any distribution and init system will do;
 #   2. kit-local state in /etc/corewaf-kit (never in the repo checkout):
 #      config.ini (the enrollment token), tunnel.env (PKCS#11 PIN + store),
 #      operator-ca.crt (optional), compose.env (what docker compose reads,
@@ -26,8 +27,8 @@
 #   KIT_BUNDLE_REF          development override: a full OCI reference used as
 #                           is instead of <relay>/<KIT_BUNDLE>
 #   COREWAF_OPERATOR_CA     path of an operator CA bundle to install (optional)
-#   COREWAF_KIT_SOFT_TPM    allow (default) | deny: whether a software TPM may
-#                           be installed when the host has no TPM
+#   COREWAF_KIT_SOFT_TPM    allow (default) | deny: whether the kit may run a
+#                           software TPM when the host has no TPM
 #   COREWAF_KIT_DIR         kit-local directory (default /etc/corewaf-kit)
 #   COREWAF_TPM_DEVICE      the TPM device to look for (default /dev/tpmrm0)
 set -euo pipefail
@@ -39,10 +40,7 @@ TPM_DEVICE="${COREWAF_TPM_DEVICE:-/dev/tpmrm0}"
 SOFT_TPM="${COREWAF_KIT_SOFT_TPM:-allow}"
 # The kit's one public image, network-loader (Alpine), at the version the
 # compose file runs: the installer's helper containers use it, so a fresh kit
-# pulls no other image. swtpm is its Alpine package, installed by that image's
-# apk into an empty root (swtpm + its libraries only) and extracted as a
-# self-contained tree the host's systemd runs chrooted (RootDirectory) — no
-# distro packages needed.
+# pulls no other image (the software TPM, when needed, runs from it too).
 #
 # Which registry: the face this kit was installed from. A clone from GitHub
 # pulls it from GHCR; a clone from gitlab.com from that project's own registry
@@ -80,56 +78,15 @@ docker compose version >/dev/null 2>&1 || fail "the docker compose plugin (v2) i
 [ -z "${SUDO}" ] || command -v sudo >/dev/null 2>&1 || fail "run as root, or install sudo"
 
 # ── 1. TPM ────────────────────────────────────────────────────────────
-install_soft_tpm() {
-    command -v systemctl >/dev/null 2>&1 || fail "no TPM and no systemd: a software TPM needs systemd (or give this host a TPM)"
-    note "Installing the host software TPM (swtpm, vTPM proxy) ..."
-    as_root modprobe tpm_vtpm_proxy || fail "kernel module tpm_vtpm_proxy is not available"
-    echo tpm_vtpm_proxy | as_root tee /etc/modules-load.d/corewaf-swtpm.conf >/dev/null
-    if [ ! -x /opt/swtpm/usr/bin/swtpm ]; then
-        local c="corewaf-swtpm-build-$$"
-        # swtpm and its libraries only, into an empty root (/out) — not the
-        # whole image (~21 MB instead of ~324 MB)
-        as_root docker create --name "$c" --entrypoint sh "${KIT_IMAGE}" -c 'apk add --quiet --no-cache --root /out --initdb --keys-dir /etc/apk/keys --repositories-file /etc/apk/repositories swtpm' >/dev/null
-        as_root docker start -a "$c" || { as_root docker rm -f "$c" >/dev/null; fail "could not build the swtpm tree"; }
-        as_root mkdir -p /opt/swtpm
-        as_root docker cp "$c:/out" - | as_root tar -x -C /opt/swtpm --strip-components=1 --exclude='out/dev/*'
-        as_root docker rm "$c" >/dev/null
-    fi
-    as_root mkdir -p /var/lib/swtpm
-    as_root tee /etc/systemd/system/corewaf-swtpm.service >/dev/null <<'EOF'
-# CoreWAF software TPM — written by the starter kit v3 installer for a host
-# without a TPM. Before Docker, so the kit's tunnel always finds /dev/tpmrm0
-# at boot (a containerized swtpm raced Docker's restart at boot).
-[Unit]
-Description=CoreWAF software TPM (swtpm, vtpm-proxy)
-After=systemd-modules-load.service local-fs.target
-Before=docker.service
-RequiresMountsFor=/opt/swtpm /var/lib/swtpm
-[Service]
-Type=simple
-Environment=PATH=/usr/sbin:/usr/bin:/sbin:/bin
-RootDirectory=/opt/swtpm
-BindPaths=/dev /var/lib/swtpm:/state
-ExecStart=/usr/bin/swtpm chardev --vtpm-proxy --tpm2 --tpmstate dir=/state --flags not-need-init,startup-clear
-ExecStartPost=/bin/sh -c 'i=0; until [ -c /dev/tpm0 ] && [ -c /dev/tpmrm0 ]; do i=$((i+1)); [ $i -ge 150 ] && exit 1; sleep 0.2; done'
-TimeoutStartSec=45
-Restart=on-failure
-RestartSec=2
-[Install]
-WantedBy=multi-user.target
-EOF
-    as_root systemctl daemon-reload
-    as_root systemctl enable --now corewaf-swtpm.service
-    [ -c "${TPM_DEVICE}" ] || fail "the software TPM started but ${TPM_DEVICE} did not appear"
-}
 
 step "TPM"
+TPM_MODE=device
 if [ -c "${TPM_DEVICE}" ]; then
-    note "TPM found at ${TPM_DEVICE}."
+    note "TPM found at ${TPM_DEVICE} (compose.tpm-device.yml)."
 else
     case "${SOFT_TPM}" in
         deny)  fail "no TPM at ${TPM_DEVICE}, and COREWAF_KIT_SOFT_TPM=deny" ;;
-        allow) install_soft_tpm; note "Software TPM running (corewaf-swtpm.service): ${TPM_DEVICE}." ;;
+        allow) TPM_MODE=soft; note "No TPM at ${TPM_DEVICE}: the kit runs a software TPM (swtpm) in a container, reached over TCP (compose.tpm-soft.yml)." ;;
         *)     fail "COREWAF_KIT_SOFT_TPM must be allow or deny (is '${SOFT_TPM}')" ;;
     esac
 fi
@@ -191,8 +148,8 @@ KIT_BUNDLE="${KIT_BUNDLE:-$(read_kit "${KIT_DIR}/compose.env" KIT_BUNDLE)}"
 REF_OVERRIDE="${KIT_BUNDLE_REF:-}"
 [ -n "${KIT_BUNDLE}${REF_OVERRIDE}" ] || fail "KIT_BUNDLE is not set (the approved kit bundle: <name>[:<tag>]@sha256:<digest>)"
 case "${KIT_BUNDLE}" in ""|*@sha256:*) ;; *) fail "KIT_BUNDLE must be pinned by digest (<name>[:<tag>]@sha256:<digest>)" ;; esac
-COMPOSE_FILES="compose.yml"
-as_root test -f "${KIT_DIR}/compose.override.yml" && COMPOSE_FILES="compose.yml:${KIT_DIR}/compose.override.yml"
+COMPOSE_FILES="compose.yml:compose.tpm-${TPM_MODE}.yml"
+as_root test -f "${KIT_DIR}/compose.override.yml" && COMPOSE_FILES="${COMPOSE_FILES}:${KIT_DIR}/compose.override.yml"
 write_compose_env() {  # write_compose_env <full bundle reference>
     printf '%s\n' \
         "# Written by the kit v3 installer; docker compose reads it as the kit's .env." \
