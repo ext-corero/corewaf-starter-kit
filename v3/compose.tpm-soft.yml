@@ -1,0 +1,42 @@
+# The host has no TPM: a software TPM (swtpm) runs as a container from the
+# kit's one image (network-loader), in the kit's network namespace, and the
+# tunnel's PKCS#11 stack reaches it over TCP on 127.0.0.1. No kernel module or
+# host service, so this works on any distribution. Added by scripts/install.sh
+# when the host has no /dev/tpmrm0 (COREWAF_KIT_SOFT_TPM=deny refuses it).
+#
+# The TPM's state — the kit's identity key — lives in the swtpm_state volume:
+# never remove it, or the kit must be enrolled again.
+services:
+  swtpm:
+    image: ${NETWORK_LOADER_IMAGE:-ghcr.io/ext-corero/waf/network-loader:0.1.25}
+    container_name: corewaf-swtpm
+    network_mode: "service:netns"
+    entrypoint: ["swtpm"]
+    command:
+      - socket
+      - --tpm2
+      - --server=type=tcp,port=2321,bindaddr=127.0.0.1
+      - --ctrl=type=tcp,port=2322,bindaddr=127.0.0.1
+      - --tpmstate=dir=/state
+      - --flags=not-need-init,startup-clear
+    volumes:
+      - swtpm_state:/state
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/2321"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
+
+  tunnel:
+    environment:
+      TPM2_PKCS11_TCTI: "swtpm:host=127.0.0.1,port=2321"
+      TPM2_PKCS11_BACKEND: esysdb
+    depends_on:
+      swtpm:
+        condition: service_healthy
+
+volumes:
+  swtpm_state:
+    name: swtpm_state

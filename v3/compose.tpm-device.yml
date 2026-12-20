@@ -1,0 +1,8 @@
+# The host has a TPM (hardware, or a VM's vTPM such as AWS NitroTPM): the
+# tunnel's PKCS#11 stack uses it through the kernel's device. Added by
+# scripts/install.sh when /dev/tpmrm0 exists.
+services:
+  tunnel:
+    devices:
+      - /dev/tpmrm0:/dev/tpmrm0
+      - /dev/tpm0:/dev/tpm0

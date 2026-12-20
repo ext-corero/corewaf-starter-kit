@@ -119,7 +119,7 @@ services:
   # deterministic UUIDv5 instance name) for the tunnel container to
   # read on the next boot.
   init:
-    image: ${NETWORK_LOADER_IMAGE:-ghcr.io/ext-corero/waf/network-loader:0.1.24}
+    image: ${NETWORK_LOADER_IMAGE:-ghcr.io/ext-corero/waf/network-loader:0.1.25}
     container_name: corewaf-init
     command: ["init", "--output", "/var/lib/tunnel/discovery.json"]
     # init is the ONLY container in the kit that runs privileged
@@ -183,7 +183,7 @@ services:
   # Runs from the network-loader image (Alpine, has tail): the kit's one
   # public image, so a fresh kit pulls nothing else before its tunnel is up.
   netns:
-    image: ${NETWORK_LOADER_IMAGE:-ghcr.io/ext-corero/waf/network-loader:0.1.24}
+    image: ${NETWORK_LOADER_IMAGE:-ghcr.io/ext-corero/waf/network-loader:0.1.25}
     pull_policy: missing
     container_name: corewaf-netns
     entrypoint: ["tail"]
@@ -207,7 +207,7 @@ services:
     logging: *x-default-logging
 
   tunnel:
-    image: ${NETWORK_LOADER_IMAGE:-ghcr.io/ext-corero/waf/network-loader:0.1.24}
+    image: ${NETWORK_LOADER_IMAGE:-ghcr.io/ext-corero/waf/network-loader:0.1.25}
     container_name: corewaf-tunnel
     # Kit-local state lives outside the repo in /etc/corewaf-kit (written by
     # scripts/install.sh): the operator CA bundle (optional, first contact),
@@ -228,14 +228,10 @@ services:
     # `wg-quick up` already no-ops on an existing wg100, so re-running
     # tunnel mode against the surviving interface is safe.)
     network_mode: "service:netns"
-    devices:
-      # TPM device for the PKCS#11/TPM-bound mTLS keypair. Soft-TPM
-      # (swtpm) substrate in the multi-VM fixture exposes /dev/tpm0
-      # the same way; hardware path uses /dev/tpmrm0 on modern
-      # kernels. Both are listed so the container picks whichever
-      # the host provides.
-      - /dev/tpmrm0:/dev/tpmrm0
-      - /dev/tpm0:/dev/tpm0
+    # The TPM for the PKCS#11/TPM-bound mTLS keypair comes from one of two
+    # files the installer adds: compose.tpm-device.yml (the host's TPM:
+    # hardware or a VM's vTPM) or compose.tpm-soft.yml (no TPM: swtpm in a
+    # container, reached over TCP).
     volumes:
       - ${MOUNT_DIR:-${PWD}}:/workspace            # network.json + kit-version.json
       - /etc/corewaf-kit/config.ini:/workspace/config.ini:ro   # kit-local: the enrollment token
@@ -283,7 +279,7 @@ services:
   # current orchestrator, binary at /usr/local/bin/orchestrator): the bare
   # orchestrator image is a base only, never run on a kit.
   orchestrator:
-    image: ${NETWORK_LOADER_IMAGE:-ghcr.io/ext-corero/waf/network-loader:0.1.24}
+    image: ${NETWORK_LOADER_IMAGE:-ghcr.io/ext-corero/waf/network-loader:0.1.25}
     # Inside the tunnel's network namespace: the registry relay is the
     # gateway's wg0 address (registryURL), reachable only through WireGuard.
     network_mode: "service:netns"
