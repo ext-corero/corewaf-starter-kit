@@ -201,7 +201,12 @@ as_root docker compose up -d --remove-orphans
 # without that the platform cannot deliver policy to the kit.
 if [ "${FIRST_RUN}" = 1 ]; then
     note "First install: waiting for the bridge to register (instance UUID) ..."
-    i=0; until uuid_known; do i=$((i+1)); [ $i -ge 120 ] && break; sleep 5; done
+    # the orchestrator exits 0 once the bundle runs; any other exit is a failure
+    orch_failed() { case "$(as_root docker inspect -f '{{.State.Status}}:{{.State.ExitCode}}' corewaf-orchestrator 2>/dev/null)" in exited:0|running:*|"") return 1 ;; exited:*) return 0 ;; *) return 1 ;; esac; }
+    i=0; until uuid_known; do
+        orch_failed && fail "the kit bundle did not start (corewaf-orchestrator failed): cd '${KIT_ROOT}' && sudo docker compose logs orchestrator"
+        i=$((i+1)); [ $i -ge 120 ] && break; sleep 5
+    done
     if uuid_known; then
         as_root docker compose restart orchestrator >/dev/null
         note "Registered; the bundle runs again with the kit's overlay identity."
