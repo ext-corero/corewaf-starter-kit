@@ -191,5 +191,22 @@ fi
 step "the kit (attested bridge stack + WAF)"
 # --remove-orphans: a kit moving from v2 has its WAF (corewaf-caddy) in this
 # project; in v3 the WAF is part of the attested bundle, which recreates it.
+uuid_known() { as_root docker run --rm -v tunnel_state:/t:ro --entrypoint test "${KIT_IMAGE}" -s /t/caddy-instance-uuid 2>/dev/null; }
+FIRST_RUN=1; uuid_known && FIRST_RUN=0
 as_root docker compose up -d --remove-orphans
+# First install: the platform names the kit's overlay site after the instance
+# UUID the bridge learns when it registers, so the stack's first run renders
+# a placeholder site. Once the UUID is there, run the bundle once more so the
+# kit's internal Caddy serves (and gets a certificate for) its overlay name —
+# without that the platform cannot deliver policy to the kit.
+if [ "${FIRST_RUN}" = 1 ]; then
+    note "First install: waiting for the bridge to register (instance UUID) ..."
+    i=0; until uuid_known; do i=$((i+1)); [ $i -ge 120 ] && break; sleep 5; done
+    if uuid_known; then
+        as_root docker compose restart orchestrator >/dev/null
+        note "Registered; the bundle runs again with the kit's overlay identity."
+    else
+        note "WARNING: the bridge has not registered after 10 minutes; once it has, run: cd '${KIT_ROOT}' && sudo docker compose restart orchestrator"
+    fi
+fi
 note "Kit v3 is up. Logs: cd '${KIT_ROOT}' && sudo docker compose logs -f tunnel orchestrator"
