@@ -1,0 +1,25 @@
+# Every kit compose file must parse and interpolate (docker compose config):
+# a file that does not parse fails every install of that kit version.
+name: compose-check
+on:
+  pull_request:
+    paths: ["v2/**/*.yml", "v3/**/*.yml", ".github/workflows/compose-check.yml"]
+permissions:
+  contents: read
+jobs:
+  compose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: v3 (each TPM mode)
+        working-directory: v3
+        env:
+          NETWORK_LOADER_IMAGE: ghcr.io/ext-corero/waf/network-loader@sha256:0000000000000000000000000000000000000000000000000000000000000000
+          KIT_BUNDLE_REF: relay:5000/kit-bundle:0.0.0@sha256:0000000000000000000000000000000000000000000000000000000000000000
+          MOUNT_DIR: .
+        run: |
+          sudo install -d /etc/corewaf-kit && sudo touch /etc/corewaf-kit/tunnel.env /etc/corewaf-kit/config.ini
+          for f in compose.tpm-device.yml compose.tpm-soft.yml; do
+            docker compose -f compose.yml -f "$f" config -q && echo "compose.yml + $f: ok"
+          done
