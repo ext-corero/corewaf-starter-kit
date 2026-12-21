@@ -442,6 +442,11 @@ services:
       # orchestrator); resolve by service name in that network.
       REDIS_HOST: valkey
       REDIS_PORT: "6379"
+      # The admin API (unauthenticated, full control of the config) listens
+      # only on this worker's kit-waf-admin address — not on kit-data, where
+      # other workers and the host are (caddy-waf >= 0.0.13 entrypoint; the
+      # bridge dials it by address, caddy-bridge >= 0.0.24).
+      CADDY_ADMIN_BIND: admin-network
     volumes:
       # Shared with the bridge-stack — ``caddy-internal`` writes its
       # certs into caddy_data, but the WAF's own runtime state
