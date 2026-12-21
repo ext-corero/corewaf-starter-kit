@@ -23,3 +23,11 @@ jobs:
           for f in compose.tpm-device.yml compose.tpm-soft.yml; do
             docker compose -f compose.yml -f "$f" config -q && echo "compose.yml + $f: ok"
           done
+      - name: v3 bridge stack (the bundle)
+        working-directory: v3/manifests/bridge-stack
+        run: |
+          # The orchestrator fills these from the bootstrap and service.json;
+          # any value interpolates for a syntax and model check.
+          args=()
+          for v in $(grep -o '\${[A-Za-z_][A-Za-z0-9_]*' compose.yml | sed 's/\${//' | sort -u); do args+=("$v=x"); done
+          env "${args[@]}" docker compose -f compose.yml config -q && echo "bridge-stack/compose.yml: ok"

@@ -76,6 +76,13 @@ as_root() { ${SUDO} "$@"; }
 step "CoreWAF Starter Kit v3 — installer"
 command -v docker >/dev/null 2>&1 || fail "docker is required"
 docker compose version >/dev/null 2>&1 || fail "the docker compose plugin (v2) is required"
+# Docker Engine 28+: the WAF sits on two networks and its default route must
+# be the data network (compose gw_priority, honored from Engine 28).
+DOCKER_SERVER_VERSION=$(docker version --format '{{.Server.Version}}' 2>/dev/null || true)
+case "${DOCKER_SERVER_VERSION%%.*}" in
+    ''|*[!0-9]*) fail "cannot read the Docker Engine version (is the daemon running and reachable?)" ;;
+esac
+[ "${DOCKER_SERVER_VERSION%%.*}" -ge 28 ] || fail "Docker Engine 28 or newer is required (found ${DOCKER_SERVER_VERSION})"
 [ -z "${SUDO}" ] || command -v sudo >/dev/null 2>&1 || fail "run as root, or install sudo"
 
 # ── 1. TPM ────────────────────────────────────────────────────────────

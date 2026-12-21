@@ -5,7 +5,8 @@
     "caddy-waf":          { "variable": "CADDY_WAF_IMAGE",      "slot": "caddyWaf",      "github": "waf/caddy-waf",                    "gitlab": "corewaf/caddy-waf" },
     "caddy-docker-proxy": { "variable": "CADDY_INTERNAL_IMAGE", "slot": "caddyInternal", "github": "services/core/caddy-docker-proxy", "gitlab": "corewaf/caddy-docker-proxy" },
     "alloy":              { "variable": "ALLOY_IMAGE",          "slot": "alloy",         "upstream": "docker.io/grafana/alloy" },
-    "valkey":             { "variable": "VALKEY_IMAGE",         "slot": "valkey",        "upstream": "docker.io/valkey/valkey" }
+    "valkey":             { "variable": "VALKEY_IMAGE",         "slot": "valkey",        "upstream": "docker.io/valkey/valkey" },
+    "waf-frontdoor":      { "variable": "FRONTDOOR_IMAGE",      "slot": "frontdoor",     "github": "waf/frontdoor",                    "gitlab": "corewaf/waf-frontdoor" }
   },
   "network_loader": { "version": "0.1.30", "slot": "networkLoader", "github": "waf/network-loader", "gitlab": "corewaf/network-loader" }
 }

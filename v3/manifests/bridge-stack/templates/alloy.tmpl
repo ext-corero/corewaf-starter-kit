@@ -61,6 +61,16 @@ discovery.docker "containers" {
 discovery.relabel "metrics" {
 	targets = discovery.docker.containers.targets
 
+	// One target per container: discovery emits one per network, and a
+	// worker is also on kit-data (the data plane), which alloy cannot reach
+	// (it lives in the tunnel netns, attached to kit-admin only). Every
+	// kit-data container is on kit-admin too, so nothing is lost.
+	rule {
+		source_labels = ["__meta_docker_network_name"]
+		regex         = "kit-data"
+		action        = "drop"
+	}
+
 	// Keep only containers that opted in.
 	rule {
 		source_labels = ["__meta_docker_container_label_prometheus_io_scrape"]
@@ -181,6 +191,16 @@ loki.process "waf" {
 // --------------------------------------------------------------
 discovery.relabel "logs" {
 	targets = discovery.docker.containers.targets
+
+	// One target per container: discovery emits one per network, and a
+	// worker is also on kit-data (the data plane), which alloy cannot reach
+	// (it lives in the tunnel netns, attached to kit-admin only). Every
+	// kit-data container is on kit-admin too, so nothing is lost.
+	rule {
+		source_labels = ["__meta_docker_network_name"]
+		regex         = "kit-data"
+		action        = "drop"
+	}
 
 	rule {
 		source_labels = ["__meta_docker_container_label_loki_io_scrape"]

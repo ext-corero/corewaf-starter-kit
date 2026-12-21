@@ -76,8 +76,13 @@ TOKEN=v1.eyJ... bash <(curl -fsSL https://raw.githubusercontent.com/ext-corero/c
 ## Requirements on your host
 
 - Any Linux distribution and init system (systemd, OpenRC, SysV).
-- Docker with the Compose plugin (v2), `git`, `curl` and `bash` (Alpine:
-  `apk add bash curl git docker docker-cli-compose`).
+- Docker Engine 28 or newer with the Compose plugin (v2), `git`, `curl` and
+  `bash` (Alpine: `apk add bash curl git docker docker-cli-compose`).
+- A kernel with nftables NAT (`nf_tables`, `nft_nat`, `nft_fib`; standard on
+  current distributions). Kit v3 publishes no ports through Docker: the WAF
+  sits on its own data network and the kit's front door — nftables rules
+  caddy-bridge keeps on the host — sends tcp 80/443 and udp 443 (HTTP/3) to
+  it, keeping the client's address.
 - Root, or `sudo` (TPM and `/etc/corewaf-kit` setup).
 - Reach to your CoreWAF gateway (WireGuard). Kit v3 pulls its bundle and
   images through the gateway.
