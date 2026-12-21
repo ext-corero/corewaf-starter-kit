@@ -8,14 +8,14 @@
 #     (Phase 1) by the time this compose runs.
 #   - caddy-bridge, alloy, caddy-internal all share the tunnel
 #     container's netns via `network_mode: container:`. They
-#     reach operator services through wg100 and reach kit-admin
-#     containers (valkey, eventually caddy-waf) through the
-#     tunnel container's admin NIC.
-#   - valkey is the only bridge-stack member NOT in the tunnel
-#     netns: it lives on kit-admin so caddy-waf (separate stack)
-#     can reach it without going through the tunnel netns. It
-#     also publishes inside the tunnel netns by binding to the
-#     admin-NIC IP from the tunnel container's perspective.
+#     reach operator services through wg100, and the WAF's
+#     internal admin network (kit-waf-admin: the workers' admin
+#     API, Valkey) through the netns holder's NIC there.
+#   - valkey and the workers (caddy-waf) are NOT in the tunnel
+#     netns. Both are on kit-waf-admin (internal: no egress);
+#     the workers are also on kit-data, the data plane, where
+#     the front door (host nftables, owned by caddy-bridge) sends
+#     the data ports — no published ports (workspace #106 step 0).
 #
 # Env vars come from /etc/bootstrap (rendered by network-loader
 # from the /redeem package).  The orchestrator binary expands
@@ -28,12 +28,28 @@ x-logging: &x-default-logging
     max-file: "5"
     compress: "true"
 
-# kit-admin: created externally (via the manifest's docker.networks).
+# kit-waf-admin: created by the foundation compose (external here).
 # All four volumes are external too — `keep` action in service.json.
 networks:
-  kit-admin:
+  # kit-waf-admin — the WAF's admin network (created by the foundation
+  # compose, joined by the netns holder): the workers' admin API and Valkey.
+  # Internal: no gateway, no egress.
+  kit-waf-admin:
     external: true
-    name: kit-admin
+    name: kit-waf-admin
+  # kit-data — the WAF's data plane (workspace #106, step 0): client traffic
+  # in, origin traffic out. Workers publish no ports; the host's nftables
+  # (the front door, owned by caddy-bridge and applied by the one-shot
+  # `frontdoor` helper) DNAT tcp 80/443 and udp 443 to the workers' addresses
+  # here. The worker's default route is here on every Docker version: its
+  # other network (kit-waf-admin) is internal and never provides one. The
+  # bridge interface name is fixed because the front door's rules match it;
+  # the subnet is Docker's choice (the bridge discovers each address).
+  kit-data:
+    name: kit-data
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.name: br-kitdata
 
 volumes:
   # caddy_data, caddy_config, caddy_logs, alloy_data, valkey_data:
@@ -241,13 +257,21 @@ services:
       #      caddy-internal listens on 127.0.0.1:2019 there.
       #
       # caddy-waf binds admin on :2019 inside its own netns; reachable
-      # from the bridge via the kit-admin network alias.
+      # from the bridge over kit-waf-admin (by container name).
       CADDY_ADMIN_URL: http://corewaf-caddy:2019
       # The caddy the bridge manages + introspects (version/modules at
       # registration). Set explicitly: the docker_controller image-name
       # heuristic would otherwise self-match ``caddy-bridge`` (its own
       # image also contains "caddy") and report version=unknown, modules=[].
       CADDY_CONTAINER_NAME: corewaf-caddy
+      # The front door (workspace #106, step 0): the bridge decides which
+      # workers receive the data ports (healthy + serving the current policy)
+      # and applies it to the host's nftables with the `frontdoor` helper.
+      FRONTDOOR_ENABLED: "true"
+      FRONTDOOR_IMAGE_CONTAINER: corewaf-frontdoor
+      FRONTDOOR_BRIDGE: br-kitdata
+      FRONTDOOR_ADMIN_NETWORK: kit-waf-admin
+      FRONTDOOR_DATA_NETWORK: kit-data
       HEARTBEAT_INTERVAL_SECONDS: 30
       CADDY_MONITOR_INTERVAL_SECONDS: 60
     volumes:
@@ -375,7 +399,9 @@ services:
     restart: unless-stopped
     command: valkey-server --maxmemory 128mb --appendonly no
     networks:
-      - kit-admin
+      # The WAF's internal admin network: the workers and the tunnel netns
+      # (caddy-internal) reach it there; it has no egress.
+      - kit-waf-admin
     volumes:
       - valkey_data:/data
     healthcheck:
@@ -396,14 +422,23 @@ services:
     pull_policy: missing
     container_name: corewaf-caddy
     restart: unless-stopped
-    cap_add:
-      - NET_ADMIN
-      - SYS_RESOURCE
-    ports:
-      - "80:80"
-      - "443:443"
+    # Reduced privilege (workspace #106, step 0): a non-root user, no
+    # capabilities at all, no privilege gain. Ports 80/443 bind without
+    # NET_BIND_SERVICE (Docker sets ip_unprivileged_port_start=0 in the
+    # container; the image carries no file capability, caddy-waf >= 0.0.12).
+    # No published ports: the front door DNATs the data ports to this
+    # worker's kit-data address. The open-file limit replaces SYS_RESOURCE.
+    user: "1100:1100"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    ulimits:
+      nofile:
+        soft: 1048576
+        hard: 1048576
     environment:
-      # valkey is on kit-admin (brought up by the bridge-stack
+      # valkey is on kit-waf-admin (brought up by the bridge-stack
       # orchestrator); resolve by service name in that network.
       REDIS_HOST: valkey
       REDIS_PORT: "6379"
@@ -427,7 +462,11 @@ services:
       # bridge owns writes. Same path as the bridge mount, for least surprise.
       - bridge_services:/var/lib/bridge-services:ro
     networks:
-      - kit-admin
+      # kit-waf-admin (internal): the bridge reaches the admin API here; Valkey.
+      - kit-waf-admin
+      # kit-data: client and origin traffic, and the default route (the only
+      # non-internal network of the worker).
+      - kit-data
     healthcheck:
       test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://127.0.0.1/health"]
       interval: 15s
@@ -438,6 +477,10 @@ services:
       # Valkey is its Caddy storage (one unit): start after it is healthy.
       valkey:
         condition: service_healthy
+      # The volumes it writes belong to its user (kits installed before the
+      # change have them owned by root).
+      caddy-waf-init:
+        condition: service_completed_successfully
     labels:
       # caddy-bridge discovers its target by these labels — and
       # ONLY these labels (the heuristic "any container with caddy in
@@ -454,4 +497,53 @@ services:
       prometheus.io/port: "2019"
       prometheus.io/path: /metrics
       loki.io/scrape: "true"
+    logging: *x-default-logging
+
+  # caddy-waf-init — one-shot: hands caddy-waf's writable volumes to its
+  # non-root user (1100). Kits installed before the change have them owned by
+  # root; nothing is deleted or rewritten, only the owner changes (caddy-
+  # internal, which also writes caddy_data, runs as root and is unaffected).
+  # The caddy-waf image itself, so no other image is needed.
+  caddy-waf-init:
+    image: ${CADDY_WAF_IMAGE}
+    pull_policy: missing
+    container_name: corewaf-caddy-init
+    user: "0:0"
+    entrypoint: ["chown", "-R", "1100:1100", "/data", "/config", "/var/log/caddy"]
+    network_mode: none
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - caddy_data:/data
+      - caddy_waf_config:/config
+      - caddy_logs:/var/log/caddy
+    restart: "no"
+    logging: *x-default-logging
+
+  # frontdoor — the front-door executor, one-shot (`show`: logs the host's
+  # current front door, changes nothing). caddy-bridge owns the front door and
+  # runs this same image whenever the worker set changes
+  # (FRONTDOOR_IMAGE_CONTAINER: the image of this container, which the
+  # orchestrator fetched and verified). Host network: the rules are the host's.
+  # NET_RAW only matters where Docker uses legacy iptables.
+  frontdoor:
+    image: ${FRONTDOOR_IMAGE}
+    pull_policy: missing
+    container_name: corewaf-frontdoor
+    command: ["show"]
+    network_mode: host
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_ADMIN
+      - NET_RAW
+    security_opt:
+      - no-new-privileges:true
+    restart: "no"
     logging: *x-default-logging
