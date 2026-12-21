@@ -70,6 +70,17 @@ networks:
   kit-admin:
     driver: bridge
     name: kit-admin
+  # kit-waf-admin: the WAF's admin network (workspace #106, step 0) — the
+  # workers' admin API and Valkey. INTERNAL: no gateway, no egress, never a
+  # container's default route, so a worker (also on the bundle's kit-data)
+  # routes through kit-data on every Docker version. The netns holder joins it,
+  # so everything in the tunnel netns (caddy-bridge, alloy, caddy-internal)
+  # reaches the workers' admin API and Valkey. Explicit `name:` (the
+  # bridge-stack references it as external).
+  kit-waf-admin:
+    driver: bridge
+    name: kit-waf-admin
+    internal: true
 
 volumes:
   # Shared between the foundation compose's caddy-waf service and the
@@ -198,6 +209,7 @@ services:
     command: ["-f", "/dev/null"]
     networks:
       - kit-admin
+      - kit-waf-admin
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "true"]
