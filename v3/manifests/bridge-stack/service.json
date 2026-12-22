@@ -16,8 +16,8 @@
       "templates/alloy.tmpl"
     ],
     "variables": {
-      "CADDY_BRIDGE_IMAGE": "${kit_registry}/waf-caddy-bridge:0.0.23",
-      "CADDY_WAF_IMAGE": "${kit_registry}/caddy-waf:0.0.12",
+      "CADDY_BRIDGE_IMAGE": "${kit_registry}/waf-caddy-bridge:0.0.24",
+      "CADDY_WAF_IMAGE": "${kit_registry}/caddy-waf:0.0.13",
       "FRONTDOOR_IMAGE": "${kit_registry}/waf-frontdoor:0.1.0",
       "CADDY_INTERNAL_IMAGE": "${kit_registry}/caddy-docker-proxy:1.0.11",
       "ALLOY_IMAGE": "${kit_registry}/alloy:v1.23.0",
