@@ -354,8 +354,8 @@ services:
   #   3. caddy-waf                     (this service, here)
   #
   # caddy-waf boots with a minimal Caddyfile baked into the image
-  # (config-init/Caddyfile) — admin :2019 listening, /health on :80
-  # for the allowlist. The bridge discovers it via the docker labels
+  # (config-init/Caddyfile) — admin :2019 listening, /health on 127.0.0.1:8081
+  # for its healthcheck. The bridge discovers it via the docker labels
   # below and PATCHes its real config via the admin API (the bridge
   # is a passive conduit; this kit doesn't carry an operator-shipped
   # Caddyfile). depends_on the orchestrator service ensures the shared
