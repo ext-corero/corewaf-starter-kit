@@ -10,7 +10,7 @@
 //
 // Two log sources:
 //   1. The WAF's own log FILES on the shared caddy_logs volume (the
-//      product stream: access.log, one <site>.log per site, coraza-audit.log
+//      product stream: every *.log there, coraza-audit.log included
 //      with the WAF detections) — job="caddy".
 //   2. Container stdout/stderr of every container that opts in with
 //      a docker label — job="docker".
@@ -146,9 +146,9 @@ prometheus.scrape "alloy_self" {
 // Logs (1) — the WAF's log files on caddy_logs (mounted at /caddy_logs).
 // Caddy rolls a file by renaming it to <name>-<timestamp>.log; those
 // backups are excluded, or each roll would re-ship the whole file.
-// tail_from_end: a first start (no saved position yet) begins at the
-// end instead of replaying days-old content; positions live in
-// alloy_data, so restarts resume where they stopped.
+// A file without a saved position is read from its start: a new file
+// already has lines by the time it is discovered, and they must not be
+// lost. Positions live in alloy_data, so restarts resume where they stopped.
 // --------------------------------------------------------------
 local.file_match "waf" {
 	path_targets = [{
@@ -156,10 +156,10 @@ local.file_match "waf" {
 		__path_exclude__ = "/caddy_logs/*-[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T*.log",
 		job              = "caddy",
 	}]
-	sync_period = "30s"
+	sync_period = "10s"
 }
 
-// log = the file's base name: access, coraza-audit, or the site's name.
+// log = the file's base name: requests, waf, access, coraza-audit, or a site's name.
 discovery.relabel "waf_files" {
 	targets = local.file_match.waf.targets
 
@@ -172,15 +172,30 @@ discovery.relabel "waf_files" {
 
 loki.source.file "waf" {
 	targets       = discovery.relabel.waf_files.output
-	tail_from_end = true
+	tail_from_end = false
 	forward_to    = [loki.process.waf.receiver]
 }
 
 // Caddy logs are JSON with "ts" in Unix seconds — use it as the event
 // time. Lines without it (coraza-audit) keep the read time.
+// tenant_id = the site's tenant, stamped by the control plane: a field of
+// a request line, part of the signature in a coraza-audit record. WAF rule
+// lines (waf.log) have none; their unique_id is the request's
+// waf_transaction_id.
 loki.process "waf" {
 	stage.json {
-		expressions = { ts = "ts" }
+		expressions = {
+			ts        = "ts",
+			tenant_id = "tenant_id",
+			signature = "transaction.producer.rulesets[0]",
+		}
+	}
+	stage.regex {
+		source     = "signature"
+		expression = "tenant_id=(?P<tenant_id>\\S+)"
+	}
+	stage.labels {
+		values = { tenant_id = "" }
 	}
 	stage.timestamp {
 		source = "ts"
