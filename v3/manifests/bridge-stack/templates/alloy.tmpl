@@ -52,6 +52,10 @@ logging {
 discovery.docker "containers" {
 	host             = "unix:///var/run/docker.sock"
 	refresh_interval = "30s"
+	// One target per network, not only the container's first: the WAF
+	// worker's first network is kit-data (dropped below, alloy cannot reach
+	// it), so with the default (true) caddy-waf was never scraped.
+	match_first_network = false
 }
 
 // --------------------------------------------------------------
