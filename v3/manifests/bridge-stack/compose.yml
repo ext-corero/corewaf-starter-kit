@@ -218,6 +218,9 @@ services:
       ZTK_SECRET_PATH: /var/lib/tunnel/secret/ztk
       MTLS_CERT_PATH: /var/lib/tunnel/mtls/cert.pem
       MTLS_PKCS11_URI: ${mtls_pkcs11_uri}
+      # The live log view follows the request log (caddy-waf writes requests,
+      # rule matches and Caddy's own messages to separate files).
+      CADDY_ACCESS_LOG_PATH: /var/log/caddy/requests.log
       HW_ID: ${hw_id}
       KIT_VERSION: ${kit_version}
       # Bridge looks for discovery.json under HWINFO_DIR; the default
