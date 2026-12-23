@@ -81,6 +81,18 @@ networks:
     driver: bridge
     name: kit-waf-admin
     internal: true
+  # kit-dns: how the WAF reaches the kit's resolver (network-loader's caching
+  # forwarder in the tunnel netns). The WAF has its own netns, so 127.0.2.1 is
+  # out of its reach, and `dns:` takes only a fixed IP: this network exists to
+  # give the resolver one. Link-local, so it cannot overlap a customer's
+  # network. Internal: DNS only, no egress.
+  kit-dns:
+    driver: bridge
+    name: kit-dns
+    internal: true
+    ipam:
+      config:
+        - subnet: 169.254.53.0/24
 
 volumes:
   # Shared between the foundation compose's caddy-waf service and the
@@ -208,8 +220,12 @@ services:
       - 127.0.2.1
     command: ["-f", "/dev/null"]
     networks:
-      - kit-admin
-      - kit-waf-admin
+      kit-admin:
+      kit-waf-admin:
+      # The resolver's fixed address for the WAF (NL_DNS_EXTRA_LISTEN below;
+      # the bundle's caddy-waf `dns:`).
+      kit-dns:
+        ipv4_address: 169.254.53.53
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "true"]
@@ -228,6 +244,8 @@ services:
     env_file:
       - path: /etc/corewaf-kit/tunnel.env
         required: true
+    environment:
+      NL_DNS_EXTRA_LISTEN: "169.254.53.53:53"
     restart: unless-stopped
     cap_add:
       - NET_ADMIN
