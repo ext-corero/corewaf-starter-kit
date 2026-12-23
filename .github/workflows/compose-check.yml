@@ -31,3 +31,8 @@ jobs:
           args=()
           for v in $(grep -o '\${[A-Za-z_][A-Za-z0-9_]*' compose.yml | sed 's/\${//' | sort -u); do args+=("$v=x"); done
           env "${args[@]}" docker compose -f compose.yml config -q && echo "bridge-stack/compose.yml: ok"
+          # A worker's admin address is the one off its default route
+          # (CADDY_ADMIN_BIND=admin-network): exactly one internal network
+          # besides kit-data, or the bind and the bridge can disagree.
+          nets="$(env "${args[@]}" docker compose -f compose.yml config --format json | jq -r '.services["caddy-waf"].networks | keys | sort | join(" ")')"
+          [ "$nets" = "kit-data kit-waf" ] || { echo "caddy-waf must be on kit-data and kit-waf only, got: $nets"; exit 1; }

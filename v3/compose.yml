@@ -70,29 +70,25 @@ networks:
   kit-admin:
     driver: bridge
     name: kit-admin
-  # kit-waf-admin: the WAF's admin network (workspace #106, step 0) — the
-  # workers' admin API and Valkey. INTERNAL: no gateway, no egress, never a
-  # container's default route, so a worker (also on the bundle's kit-data)
-  # routes through kit-data on every Docker version. The netns holder joins it,
-  # so everything in the tunnel netns (caddy-bridge, alloy, caddy-internal)
-  # reaches the workers' admin API and Valkey. Explicit `name:` (the
+  # kit-waf: the WAF's one internal network — the workers' admin API, Valkey
+  # and DNS. INTERNAL: no gateway, no egress, never a container's default
+  # route, so a worker (also on the bundle's kit-data) routes through kit-data
+  # on every Docker version. The netns holder joins it at a fixed address, so
+  # everything in the tunnel netns (caddy-bridge, alloy, caddy-internal)
+  # reaches the workers' admin API and Valkey, and the workers reach the kit's
+  # resolver (network-loader's forwarder): `dns:` takes only a fixed IP, hence
+  # the fixed subnet — link-local, so it cannot overlap a customer's network.
+  # Keep it ONE network: a worker takes the address off its default route as
+  # its admin address (CADDY_ADMIN_BIND=admin-network), so a second internal
+  # network on the worker makes that ambiguous. Explicit `name:` (the
   # bridge-stack references it as external).
-  kit-waf-admin:
+  kit-waf:
     driver: bridge
-    name: kit-waf-admin
-    internal: true
-  # kit-dns: how the WAF reaches the kit's resolver (network-loader's caching
-  # forwarder in the tunnel netns). The WAF has its own netns, so 127.0.2.1 is
-  # out of its reach, and `dns:` takes only a fixed IP: this network exists to
-  # give the resolver one. Link-local, so it cannot overlap a customer's
-  # network. Internal: DNS only, no egress.
-  kit-dns:
-    driver: bridge
-    name: kit-dns
+    name: kit-waf
     internal: true
     ipam:
       config:
-        - subnet: 169.254.53.0/24
+        - subnet: 169.254.54.0/24
 
 volumes:
   # Shared between the foundation compose's caddy-waf service and the
@@ -221,11 +217,10 @@ services:
     command: ["-f", "/dev/null"]
     networks:
       kit-admin:
-      kit-waf-admin:
       # The resolver's fixed address for the WAF (NL_DNS_EXTRA_LISTEN below;
       # the bundle's caddy-waf `dns:`).
-      kit-dns:
-        ipv4_address: 169.254.53.53
+      kit-waf:
+        ipv4_address: 169.254.54.53
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "true"]
@@ -245,7 +240,7 @@ services:
       - path: /etc/corewaf-kit/tunnel.env
         required: true
     environment:
-      NL_DNS_EXTRA_LISTEN: "169.254.53.53:53"
+      NL_DNS_EXTRA_LISTEN: "169.254.54.53:53"
     restart: unless-stopped
     cap_add:
       - NET_ADMIN

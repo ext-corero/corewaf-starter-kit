@@ -9,10 +9,10 @@
 #   - caddy-bridge, alloy, caddy-internal all share the tunnel
 #     container's netns via `network_mode: container:`. They
 #     reach operator services through wg100, and the WAF's
-#     internal admin network (kit-waf-admin: the workers' admin
+#     internal admin network (kit-waf: the workers' admin
 #     API, Valkey) through the netns holder's NIC there.
 #   - valkey and the workers (caddy-waf) are NOT in the tunnel
-#     netns. Both are on kit-waf-admin (internal: no egress);
+#     netns. Both are on kit-waf (internal: no egress);
 #     the workers are also on kit-data, the data plane, where
 #     the front door (host nftables, owned by caddy-bridge) sends
 #     the data ports — no published ports (workspace #106 step 0).
@@ -28,26 +28,21 @@ x-logging: &x-default-logging
     max-file: "5"
     compress: "true"
 
-# kit-waf-admin: created by the foundation compose (external here).
+# kit-waf: created by the foundation compose (external here).
 # All four volumes are external too — `keep` action in service.json.
 networks:
-  # kit-waf-admin — the WAF's admin network (created by the foundation
+  # kit-waf — the WAF's admin network (created by the foundation
   # compose, joined by the netns holder): the workers' admin API and Valkey.
   # Internal: no gateway, no egress.
-  kit-waf-admin:
+  kit-waf:
     external: true
-    name: kit-waf-admin
-  # kit-dns — where the WAF reaches the kit's resolver, at a fixed address
-  # (created by the foundation compose). Internal: DNS only.
-  kit-dns:
-    external: true
-    name: kit-dns
+    name: kit-waf
   # kit-data — the WAF's data plane (workspace #106, step 0): client traffic
   # in, origin traffic out. Workers publish no ports; the host's nftables
   # (the front door, owned by caddy-bridge and applied by the one-shot
   # `frontdoor` helper) DNAT tcp 80/443 and udp 443 to the workers' addresses
   # here. The worker's default route is here on every Docker version: its
-  # other network (kit-waf-admin) is internal and never provides one. The
+  # other network (kit-waf) is internal and never provides one. The
   # bridge interface name is fixed because the front door's rules match it;
   # the subnet is Docker's choice (the bridge discovers each address).
   kit-data:
@@ -265,7 +260,7 @@ services:
       #      caddy-internal listens on 127.0.0.1:2019 there.
       #
       # caddy-waf binds admin on :2019 inside its own netns; reachable
-      # from the bridge over kit-waf-admin (by container name).
+      # from the bridge over kit-waf (by container name).
       CADDY_ADMIN_URL: http://corewaf-caddy:2019
       # The caddy the bridge manages + introspects (version/modules at
       # registration). Set explicitly: the docker_controller image-name
@@ -278,7 +273,7 @@ services:
       FRONTDOOR_ENABLED: "true"
       FRONTDOOR_IMAGE_CONTAINER: corewaf-frontdoor
       FRONTDOOR_BRIDGE: br-kitdata
-      FRONTDOOR_ADMIN_NETWORK: kit-waf-admin
+      FRONTDOOR_ADMIN_NETWORK: kit-waf
       FRONTDOOR_DATA_NETWORK: kit-data
       HEARTBEAT_INTERVAL_SECONDS: 30
       CADDY_MONITOR_INTERVAL_SECONDS: 60
@@ -409,7 +404,7 @@ services:
     networks:
       # The WAF's internal admin network: the workers and the tunnel netns
       # (caddy-internal) reach it there; it has no egress.
-      - kit-waf-admin
+      - kit-waf
     volumes:
       - valkey_data:/data
     healthcheck:
@@ -446,12 +441,12 @@ services:
         soft: 1048576
         hard: 1048576
     environment:
-      # valkey is on kit-waf-admin (brought up by the bridge-stack
+      # valkey is on kit-waf (brought up by the bridge-stack
       # orchestrator); resolve by service name in that network.
       REDIS_HOST: valkey
       REDIS_PORT: "6379"
       # The admin API (unauthenticated, full control of the config) listens
-      # only on this worker's kit-waf-admin address — not on kit-data, where
+      # only on this worker's kit-waf address — not on kit-data, where
       # other workers and the host are (caddy-waf >= 0.0.13 entrypoint; the
       # bridge dials it by address, caddy-bridge >= 0.0.24).
       CADDY_ADMIN_BIND: admin-network
@@ -475,12 +470,11 @@ services:
       # bridge owns writes. Same path as the bridge mount, for least surprise.
       - bridge_services:/var/lib/bridge-services:ro
     networks:
-      # kit-waf-admin (internal): the bridge reaches the admin API here; Valkey.
-      - kit-waf-admin
+      # kit-waf (internal): the bridge reaches the admin API here; Valkey.
+      - kit-waf
       # kit-data: client and origin traffic, and the default route (the only
       # non-internal network of the worker).
       - kit-data
-      - kit-dns
     # Every name the WAF resolves (the origins above all) goes to the kit's
     # resolver and ONLY there: it asks the central DNS over the tunnel and
     # serves its cache when that is unreachable. Without this Docker asks the
@@ -488,7 +482,7 @@ services:
     # public name (a loop back to the WAF). Names on the kit's own networks
     # (valkey) are still answered by Docker.
     dns:
-      - 169.254.53.53
+      - 169.254.54.53
     healthcheck:
       test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://127.0.0.1:8081/health"]
       interval: 15s
