@@ -1,0 +1,38 @@
+name: Feature or change
+description: Something new, or a change to how something works.
+labels: ["enhancement"]
+body:
+  - type: dropdown
+    id: priority
+    attributes:
+      label: Priority
+      description: How soon this should be looked at.
+      options:
+        - Very high
+        - High
+        - Normal
+        - Low
+    validations:
+      required: true
+  - type: textarea
+    id: what-why
+    attributes:
+      label: What and why
+      description: What should change, and the reason.
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: Scope
+      description: What is in, and what is deliberately out.
+  - type: textarea
+    id: decisions
+    attributes:
+      label: Decisions needed
+      description: Questions to settle before or while building it.
+  - type: textarea
+    id: related
+    attributes:
+      label: Related work
+      description: Issues, PRs, documents.

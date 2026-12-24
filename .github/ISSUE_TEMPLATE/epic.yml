@@ -1,0 +1,49 @@
+name: Epic
+description: A body of work spanning several issues, repos or phases.
+body:
+  - type: dropdown
+    id: priority
+    attributes:
+      label: Priority
+      description: How soon this should be looked at.
+      options:
+        - Very high
+        - High
+        - Normal
+        - Low
+    validations:
+      required: true
+  - type: textarea
+    id: summary
+    attributes:
+      label: Summary
+      description: What this body of work is, and why it matters now.
+    validations:
+      required: true
+  - type: textarea
+    id: surfaced
+    attributes:
+      label: How it surfaced
+      description: What we saw that started it.
+  - type: textarea
+    id: decisions
+    attributes:
+      label: Decisions to make
+  - type: textarea
+    id: related
+    attributes:
+      label: Related work
+      description: Issues and documents that are part of it, or depend on it.
+  - type: textarea
+    id: plan
+    attributes:
+      label: Work plan
+      description: Phases, each to become its own issue.
+      value: |
+        **Phase 0: Design**
+        - [ ] Decide the open questions
+        - [ ] Write the design
+        - [ ] Split the build into issues
+
+        **Phase 1: …**
+        - [ ] …
