@@ -71,6 +71,9 @@ volumes:
   # caddy-bridge reads /var/lib/tunnel/{secret/ztk, mtls/cert.pem,
   # package.json} from this mount.
   tunnel_state:  { external: true, name: tunnel_state }
+  # kit_bundle: this bundle's own volume, created by the foundation compose.
+  # The orchestrator writes its attestation record there (.corewaf/attest.json).
+  kit_bundle:    { external: true, name: kit_bundle }
 
 services:
 
@@ -288,6 +291,9 @@ services:
       # Operator-managed file store (list/upload/delete-file actions). Single
       # flat dir; matches caddy-bridge's BRIDGE_SERVICES_DIR default.
       - bridge_services:/var/lib/bridge-services
+      # The attestation record of this deployment: the bridge sends it to the
+      # platform, which compares it with the approved kit versions.
+      - kit_bundle:/var/lib/kit-bundle:ro
       # Action handlers (`restart`, `get-logs`) talk to the docker
       # daemon directly.
       - /var/run/docker.sock:/var/run/docker.sock
