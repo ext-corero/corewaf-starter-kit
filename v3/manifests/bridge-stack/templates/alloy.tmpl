@@ -14,8 +14,8 @@
 //      with the WAF detections) — job="caddy".
 //   2. Container stdout/stderr of every container that opts in with
 //      a docker label — job="docker".
-// Metrics: every container that opts in with docker labels, plus Alloy's
-// own self-metrics. The opt-in labels:
+// Metrics: every container that opts in with docker labels, the rate limiters
+// and URL inventory (from the bridge), plus Alloy's own self-metrics. The opt-in labels:
 //
 //   prometheus.io/scrape: "true"   metrics target
 //   prometheus.io/port:   "<port>" container-internal scrape port
@@ -130,6 +130,28 @@ prometheus.scrape "kit" {
 	targets         = discovery.relabel.metrics.output
 	job_name        = "kit"
 	scrape_interval = "30s"
+	forward_to      = [prometheus.remote_write.default.receiver]
+}
+
+// Rate limiters and URL inventory. The WAF workers share this state and each
+// answers for all of them, so it is collected once, from the bridge (which
+// asks one worker), never from the workers. The answer is empty where the WAF
+// does not have the module.
+prometheus.scrape "ratelimit" {
+	targets         = [{ __address__ = "127.0.0.1:8090", container = "corewaf-bridge" }]
+	job_name        = "ratelimit"
+	metrics_path    = "/ratelimit"
+	scrape_interval = "30s"
+	forward_to      = [prometheus.remote_write.default.receiver]
+}
+
+// Less often: a full inventory is about 12 MB.
+prometheus.scrape "inventory" {
+	targets         = [{ __address__ = "127.0.0.1:8090", container = "corewaf-bridge" }]
+	job_name        = "inventory"
+	metrics_path    = "/inventory"
+	scrape_interval = "2m"
+	scrape_timeout  = "30s"
 	forward_to      = [prometheus.remote_write.default.receiver]
 }
 

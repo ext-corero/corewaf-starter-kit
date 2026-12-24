@@ -4,7 +4,7 @@
     "name": "corewaf-bridge",
     "description": "Kit v3 bundle: the attested bridge stack and the WAF — caddy-waf + valkey (one unit), caddy-internal, caddy-bridge, alloy, and the front door (the frontdoor helper: workers publish no ports, the bridge owns the host's nftables DNAT) — images through the gateway registry relay by digest. Started by the kit's orchestrator `run` once the tunnel is healthy.",
     "sources": {
-      "ghcr.io/ext-corero/waf/caddy-bridge": "0.0.23",
+      "ghcr.io/ext-corero/waf/caddy-bridge": "0.0.25",
       "ghcr.io/ext-corero/waf/frontdoor": "0.1.1",
       "ghcr.io/ext-corero/services/core/caddy-docker-proxy": "1.0.11",
       "grafana/alloy": "v1.23.0",
@@ -16,8 +16,8 @@
       "templates/alloy.tmpl"
     ],
     "variables": {
-      "CADDY_BRIDGE_IMAGE": "${kit_registry}/waf-caddy-bridge:0.0.24",
-      "CADDY_WAF_IMAGE": "${kit_registry}/caddy-waf:0.0.15",
+      "CADDY_BRIDGE_IMAGE": "${kit_registry}/waf-caddy-bridge:0.0.25",
+      "CADDY_WAF_IMAGE": "${kit_registry}/caddy-waf:0.0.16",
       "FRONTDOOR_IMAGE": "${kit_registry}/waf-frontdoor:0.1.1",
       "CADDY_INTERNAL_IMAGE": "${kit_registry}/caddy-docker-proxy:1.0.11",
       "ALLOY_IMAGE": "${kit_registry}/alloy:v1.23.0",
