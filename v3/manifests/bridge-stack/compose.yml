@@ -278,6 +278,8 @@ services:
       FRONTDOOR_BRIDGE: br-kitdata
       FRONTDOOR_ADMIN_NETWORK: kit-waf
       FRONTDOOR_DATA_NETWORK: kit-data
+      # Report what this kit runs to the platform (validated and logged there).
+      ATTESTATION_RECORD_PATH: /var/lib/kit-bundle/.corewaf/attest.json
       HEARTBEAT_INTERVAL_SECONDS: 30
       CADDY_MONITOR_INTERVAL_SECONDS: 60
     volumes:
