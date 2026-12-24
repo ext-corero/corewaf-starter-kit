@@ -1,0 +1,42 @@
+name: Bug
+description: Something doesn't work as it should.
+labels: ["bug"]
+body:
+  - type: dropdown
+    id: priority
+    attributes:
+      label: Priority
+      description: How soon this should be looked at.
+      options:
+        - Very high
+        - High
+        - Normal
+        - Low
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happens
+      description: What you saw, in plain words.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: How to reproduce
+      description: Steps, request, or the test that shows it.
+  - type: textarea
+    id: expected
+    attributes:
+      label: What should happen
+  - type: input
+    id: where
+    attributes:
+      label: Where
+      description: System and versions, e.g. "AWS, waf-api 0.1.116, kit 0.1.14".
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Logs or evidence
+      render: text
