@@ -397,6 +397,9 @@ services:
       - ./runtime/config.alloy:/etc/alloy/config.alloy:ro
       - alloy_data:/var/lib/alloy/data
       - caddy_logs:/caddy_logs:ro
+      # The GeoIP databases the platform delivers (geoip/). No stage uses them
+      # yet: caddy-waf puts the country and AS number in its log lines.
+      - bridge_services:/var/lib/bridge-services:ro
       - /var/run/docker.sock:/var/run/docker.sock:ro
     logging: *x-default-logging
 
